@@ -3,7 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Providers\AppServiceProvider;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
+use PDOException;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -99,5 +103,54 @@ class ProductionConfigTest extends TestCase
 
         $this->travel(2)->minutes();
         $this->me($token)->assertUnauthorized();
+    }
+
+    /** A route that fails the way a broken query does: SQL and a host in the message. */
+    private function failingDatabaseRoute(): string
+    {
+        Route::get('api/v1/_test-db-error', function () {
+            throw new QueryException(
+                'mysql',
+                'select secret_column from secret_table',
+                [],
+                new PDOException('SQLSTATE[HY000] [2002] connection to 10.0.0.5 refused')
+            );
+        });
+
+        return '/api/v1/_test-db-error';
+    }
+
+    #[Test]
+    public function production_never_runs_with_debug_even_if_the_environment_file_asks(): void
+    {
+        $this->app->detectEnvironment(fn () => 'production');
+        config(['app.debug' => true]);          // a development .env copied to the server
+
+        (new AppServiceProvider($this->app))->boot();
+
+        $this->assertFalse(config('app.debug'));
+
+        $body = $this->getJson($this->failingDatabaseRoute())->assertStatus(500)->getContent();
+
+        $this->assertStringNotContainsString('SQLSTATE', $body);
+        $this->assertStringNotContainsString('secret_column', $body);
+        $this->assertStringNotContainsString('10.0.0.5', $body);
+    }
+
+    #[Test]
+    public function control_debug_outside_production_does_expose_the_message(): void
+    {
+        // Documents why the guard exists: this is what production would return
+        // if it were allowed to keep APP_DEBUG=true.
+        $this->app->detectEnvironment(fn () => 'local');
+        config(['app.debug' => true]);
+
+        (new AppServiceProvider($this->app))->boot();
+
+        $this->assertTrue(config('app.debug'));
+        $this->assertStringContainsString(
+            'SQLSTATE',
+            $this->getJson($this->failingDatabaseRoute())->getContent()
+        );
     }
 }
