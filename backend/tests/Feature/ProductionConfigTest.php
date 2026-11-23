@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -14,6 +16,8 @@ use Tests\TestCase;
  */
 class ProductionConfigTest extends TestCase
 {
+    use RefreshDatabase;
+
     private function preflight(string $origin)
     {
         return $this->withHeaders([
@@ -21,6 +25,19 @@ class ProductionConfigTest extends TestCase
             'Access-Control-Request-Method'  => 'POST',
             'Access-Control-Request-Headers' => 'authorization,content-type',
         ])->options('/api/v1/auth/login');
+    }
+
+    /**
+     * One request as the holder of $token. The sanctum guard caches the user it
+     * resolved for the lifetime of the application instance, so within a single
+     * test a later request would reuse the first authentication and never
+     * re-check the token. A real request is a fresh process; this reproduces that.
+     */
+    private function me(string $token)
+    {
+        $this->app['auth']->forgetGuards();
+
+        return $this->withToken($token)->getJson('/api/v1/auth/me');
     }
 
     #[Test]
@@ -59,5 +76,28 @@ class ProductionConfigTest extends TestCase
         $this->assertFalse(config('cors.supports_credentials'));
         $this->assertNotContains('*', config('cors.allowed_origins'));
         $this->assertNotContains('*', config('cors.allowed_headers'));
+    }
+
+    #[Test]
+    public function an_api_token_stops_working_once_it_expires(): void
+    {
+        $user = User::create([
+            'email'     => 'expiry@example.test',
+            'password'  => 'secret-password',
+            'role'      => 'Lecturer',
+            'is_active' => true,
+        ]);
+        $token = $user->createToken('arams-api')->plainTextToken;
+        $lifetime = (int) config('sanctum.expiration');
+
+        $this->assertGreaterThan(0, $lifetime, 'Tokens must not be configured to live forever.');
+
+        $this->me($token)->assertOk();
+
+        $this->travel($lifetime - 1)->minutes();
+        $this->me($token)->assertOk();
+
+        $this->travel(2)->minutes();
+        $this->me($token)->assertUnauthorized();
     }
 }
