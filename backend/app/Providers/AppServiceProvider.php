@@ -17,6 +17,7 @@ use App\Policies\SubmissionPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -43,7 +44,26 @@ class AppServiceProvider extends ServiceProvider
             Gate::policy($model, $policy);
         }
 
+        $this->refuseDebugInProduction();
         $this->configureRateLimiting();
+    }
+
+    /**
+     * Debug mode makes the error envelope return raw exception messages, SQL
+     * included, and renders pages that expose environment values. The usual
+     * way it reaches production is copying a development .env. So production
+     * never runs with it on, whatever the environment file says; the override
+     * is logged so the misconfiguration is still visible to whoever deploys.
+     */
+    private function refuseDebugInProduction(): void
+    {
+        if ($this->app->isProduction() && config('app.debug')) {
+            config(['app.debug' => false]);
+
+            Log::warning('config.debug_forced_off', [
+                'reason' => 'APP_DEBUG was true while APP_ENV=production',
+            ]);
+        }
     }
 
     private function configureRateLimiting(): void
