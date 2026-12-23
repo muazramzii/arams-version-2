@@ -36,8 +36,7 @@ class AuditController extends Controller
             $query->where('auditable_type', $type);
         }
 
-        return response()->json([
-            'data' => $query->limit($request->integer('limit', 100))->get()->map(fn ($e) => [
+        return $this->page($query->latest('id')->paginate($this->perPage($request, 50)), fn ($e) => [
                 'id'             => $e->id,
                 'action'         => $e->action,
                 'actor'          => $e->actor?->email,
@@ -47,7 +46,6 @@ class AuditController extends Controller
                 'changes'        => $e->changes,
                 'context'        => $e->context,
                 'created_at'     => $e->created_at?->toIso8601String(),
-            ]),
         ]);
     }
 }

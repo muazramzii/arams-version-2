@@ -98,7 +98,16 @@ class ResearchRecord extends Model
     {
         $class = $this->researchType?->model_class;
 
-        return $class ? $class::find($this->getKey()) : null;
+        // Through the relation, so a list can load every row's detail at once.
+        return match ($class) {
+            Publication::class    => $this->publication,
+            Grant::class          => $this->grant,
+            IpRecord::class       => $this->ipRecord,
+            ResearchIncome::class => $this->researchIncome,
+            Award::class          => $this->award,
+            null                  => null,
+            default               => $class::find($this->getKey()),
+        };
     }
 
     /**

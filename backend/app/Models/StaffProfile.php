@@ -57,7 +57,7 @@ class StaffProfile extends Model
     {
         return $this->appointments()
             ->whereNull('valid_to')
-            ->whereDate('valid_from', '<=', now());
+            ->whereDate('valid_from', '<=', \App\Support\LocalDate::today());
     }
 
     public function researchRecords(): HasMany

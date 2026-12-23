@@ -21,6 +21,6 @@ class FacultyLeader extends Model
 
     public function scopeCurrent(Builder $query): Builder
     {
-        return $query->whereNull('valid_to')->whereDate('valid_from', '<=', now());
+        return $query->whereNull('valid_to')->whereDate('valid_from', '<=', \App\Support\LocalDate::today());
     }
 }

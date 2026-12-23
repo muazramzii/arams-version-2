@@ -27,7 +27,7 @@ class Faculty extends Model
     /** Current TDPP appointments. Empty means nobody can validate here (D1). */
     public function currentLeaders(): HasMany
     {
-        return $this->leaders()->whereNull('valid_to')->whereDate('valid_from', '<=', now());
+        return $this->leaders()->whereNull('valid_to')->whereDate('valid_from', '<=', \App\Support\LocalDate::today());
     }
 
     public function hasActiveValidator(): bool { return $this->currentLeaders()->exists(); }

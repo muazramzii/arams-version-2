@@ -9,6 +9,7 @@ use App\Models\StaffProfile;
 use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Notification\NotificationService;
+use App\Support\LocalDate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -99,7 +100,7 @@ class AdminController extends Controller
             'faculty_id'       => $faculty->id,
             'staff_profile_id' => $staff->id,
             'appointment'      => 'TDPP',
-            'valid_from'       => $validated['valid_from'] ?? now()->toDateString(),
+            'valid_from'       => $validated['valid_from'] ?? LocalDate::today(),
             'appointed_by'     => $request->user()->id,
             'note'             => $validated['note'] ?? null,
         ]);
@@ -135,7 +136,7 @@ class AdminController extends Controller
             ], 422);
         }
 
-        $facultyLeader->update(['valid_to' => $validated['valid_to'] ?? now()->toDateString()]);
+        $facultyLeader->update(['valid_to' => $validated['valid_to'] ?? LocalDate::today()]);
 
         $this->audit->log(AuditLogger::APPOINTMENT_ENDED, $facultyLeader);
 
@@ -163,13 +164,15 @@ class AdminController extends Controller
             ->with('staffProfile:id,user_id,full_name,staff_no,is_archived')
             ->when($request->query('role'), fn ($q, $role) => $q->where('role', $role))
             ->when($request->filled('active'), fn ($q) => $q->where('is_active', $request->boolean('active')))
-            ->when($request->query('search'), fn ($q, $term) => $q->where(fn ($w) => $w
-                ->where('email', 'like', "%{$term}%")
-                ->orWhereHas('staffProfile', fn ($s) => $s->where('full_name', 'like', "%{$term}%"))))
+            ->when($this->likeTerm($request), fn ($q, $term) => $q->where(fn ($w) => $w
+                ->where('email', 'like', $term)
+                ->orWhereHas('staffProfile', fn ($s) => $s
+                    ->where('full_name', 'like', $term)
+                    ->orWhere('staff_no', 'like', $term))))
             ->orderBy('email')
-            ->limit($request->integer('limit', 100))
-            ->get()
-            ->map(fn (User $user) => [
+            ->paginate($this->perPage($request));
+
+        return $this->page($users, fn (User $user) => [
                 'id'          => $user->id,
                 'email'       => $user->email,
                 'role'        => $user->role->value,
@@ -179,9 +182,7 @@ class AdminController extends Controller
                 'staff_no'    => $user->staffProfile?->staff_no,
                 'is_archived' => (bool) $user->staffProfile?->is_archived,
                 'last_login'  => $user->last_login_at?->toIso8601String(),
-            ]);
-
-        return response()->json(['data' => $users]);
+        ]);
     }
 
     /** Activate or deactivate an account. */
@@ -236,7 +237,7 @@ class AdminController extends Controller
         if ($before === 'TDPP' && $validated['role'] !== 'TDPP' && $user->staffProfile) {
             FacultyLeader::where('staff_profile_id', $user->staffProfile->id)
                 ->whereNull('valid_to')
-                ->update(['valid_to' => now()->toDateString(), 'updated_at' => now()]);
+                ->update(['valid_to' => LocalDate::today(), 'updated_at' => now()]);
         }
 
         $user->update(['role' => $validated['role']]);
@@ -252,7 +253,7 @@ class AdminController extends Controller
     {
         $staff = StaffProfile::query()
             ->whereHas('user', fn ($q) => $q->where('role', 'TDPP')->where('is_active', true))
-            ->with('user:id,email')
+            ->with(['user:id,email', 'currentAppointments:id,staff_profile_id,faculty_id'])
             ->orderBy('full_name')
             ->get(['id', 'user_id', 'full_name', 'staff_no'])
             ->map(fn (StaffProfile $staff) => [
@@ -260,7 +261,7 @@ class AdminController extends Controller
                 'full_name' => $staff->full_name,
                 'staff_no'  => $staff->staff_no,
                 'email'     => $staff->user?->email,
-                'serving'   => $staff->currentAppointments()->pluck('faculty_id'),
+                'serving'   => $staff->currentAppointments->pluck('faculty_id'),
             ]);
 
         return response()->json(['data' => $staff]);

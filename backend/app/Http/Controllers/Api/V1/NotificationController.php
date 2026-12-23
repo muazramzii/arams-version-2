@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -17,29 +18,28 @@ class NotificationController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $rows = DB::table('notifications')
+        $page = DB::table('notifications')
             ->where('notifiable_user_id', $request->user()->id)
             ->when($request->boolean('unread_only'), fn ($q) => $q->whereNull('read_at'))
             ->orderByDesc('created_at')
-            ->limit($request->integer('limit', 50))
-            ->get()
-            ->map(fn ($n) => [
-                'id'         => $n->id,
-                'type'       => $n->type,
-                'data'       => json_decode($n->data, true),
-                'action_url' => $n->action_url,
-                'read_at'    => $n->read_at,
-                'created_at' => $n->created_at,
-            ]);
+            ->orderByDesc('id')
+            ->paginate($this->perPage($request));
 
-        return response()->json([
-            'data' => $rows,
-            'meta' => [
-                'unread' => DB::table('notifications')
-                    ->where('notifiable_user_id', $request->user()->id)
-                    ->whereNull('read_at')
-                    ->count(),
-            ],
+        // Raw rows carry no zone, and a browser would read them as local time.
+        $iso = fn (?string $utc) => $utc ? Carbon::parse($utc, 'UTC')->toIso8601String() : null;
+
+        return $this->page($page, fn ($n) => [
+            'id'         => $n->id,
+            'type'       => $n->type,
+            'data'       => json_decode($n->data, true),
+            'action_url' => $n->action_url,
+            'read_at'    => $iso($n->read_at),
+            'created_at' => $iso($n->created_at),
+        ], [
+            'unread' => DB::table('notifications')
+                ->where('notifiable_user_id', $request->user()->id)
+                ->whereNull('read_at')
+                ->count(),
         ]);
     }
 
