@@ -24,6 +24,7 @@ class AuditLogger
     public const SUBMITTED           = 'submission.submitted';
     public const WITHDRAWN           = 'submission.withdrawn';
     public const CLAIMED             = 'submission.claimed';
+    public const RELEASED            = 'submission.released';
     public const APPROVED            = 'submission.approved';
     public const REJECTED            = 'submission.rejected';
     public const REVISION_REQUESTED  = 'submission.revision_requested';

@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\Research\RecordFacts;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -41,10 +42,21 @@ class ResearchRecordResource extends JsonResource
                     : null,
             ] : null),
 
+            // Only on the single-record view: labelled facts to read, and the
+            // raw values an edit form starts from.
+            'facts' => $this->when(
+                $request->routeIs('*.show'),
+                fn () => app(RecordFacts::class)->for($this->resource),
+            ),
             'detail' => $this->when(
                 $request->routeIs('*.show'),
-                fn () => $this->detail()?->toArray(),
+                fn () => app(RecordFacts::class)->editable($this->resource),
             ),
+            'may' => $this->when($request->routeIs('*.show'), fn () => [
+                'edit'   => $request->user()->can('update', $this->resource),
+                'delete' => $request->user()->can('delete', $this->resource),
+            ]),
+            'attributed_faculty' => $this->whenLoaded('attributedFaculty', fn () => $this->attributedFaculty?->code),
 
             'deleted_at'      => $this->deleted_at?->toIso8601String(),
             'deletion_reason' => $this->deletion_reason,
