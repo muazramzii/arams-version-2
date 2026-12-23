@@ -11,10 +11,12 @@ use App\Models\KpiProgress;
 use App\Models\KpiTarget;
 use App\Models\StaffProfile;
 use App\Services\Audit\AuditLogger;
+use App\Services\Kpi\KpiAssignmentService;
 use App\Services\Kpi\KpiProgressCalculator;
 use App\Services\Notification\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -24,6 +26,7 @@ class KpiController extends Controller
         private readonly KpiProgressCalculator $calculator,
         private readonly NotificationService $notifications,
         private readonly AuditLogger $audit,
+        private readonly KpiAssignmentService $assignments,
     ) {}
 
     public function periods(): JsonResponse
@@ -266,112 +269,69 @@ class KpiController extends Controller
         ]);
     }
 
-    /**
-     * Create a staff-scope target and assign it in one step.
-     *
-     * Assigning in ARAMS 1.0 meant filling four criteria columns on a task
-     * row. Here the target and its criteria are proper records, so the same
-     * target can be reused and the criteria are evaluated by one engine.
-     */
+    /** What a target asks for, whoever it is for. */
+    private const TERMS = [
+        'kpi_period_id'  => ['required', 'integer', 'exists:kpi_periods,id'],
+        'kpi_measure_id' => ['required', 'integer', 'exists:kpi_measures,id'],
+        'target_value'   => ['required', 'numeric', 'gt:0', 'max:9999999999'],
+        'deadline'       => ['nullable', 'date', 'after:today'],
+        'description'    => ['nullable', 'string', 'max:255'],
+        'quartile'       => ['nullable', 'in:Q1,Q2,Q3,Q4'],
+        'indexing_code'  => ['nullable', 'string', 'max:40'],
+    ];
+
+    /** Create a staff-scope target and assign it in one step. */
     public function assignToStaff(Request $request): JsonResponse
     {
-        $validated = $request->validate([
+        $terms = $request->validate([
             'staff_profile_id' => ['required', 'integer', 'exists:staff_profiles,id'],
-            'kpi_period_id'    => ['required', 'integer', 'exists:kpi_periods,id'],
-            'kpi_measure_id'   => ['required', 'integer', 'exists:kpi_measures,id'],
-            'target_value'     => ['required', 'numeric', 'gt:0'],
-            'deadline'         => ['nullable', 'date', 'after:today'],
-            'description'      => ['nullable', 'string', 'max:255'],
-            'quartile'         => ['nullable', Rule::in(['Q1', 'Q2', 'Q3', 'Q4'])],
-            'indexing_code'    => ['nullable', 'string', 'max:40'],
+            ...self::TERMS,
         ]);
 
-        $user  = $request->user();
-        $staff = StaffProfile::findOrFail($validated['staff_profile_id']);
+        $staff = StaffProfile::findOrFail($terms['staff_profile_id']);
 
-        if (! $user->isAdmin()) {
-            $facultyId = $staff->currentFacultyId();
-
-            if ($facultyId === null || ! $user->canValidateForFaculty($facultyId)) {
-                abort(403, 'That lecturer is not in the faculty you serve.');
-            }
-        }
-
-        $assignment = DB::transaction(function () use ($validated, $staff, $user) {
-            // A variant keeps two targets on one measure and period apart —
-            // "1 Q1 paper" and "3 any papers" are different asks.
-            $variant = 'STAFF-' . $staff->id . '-' . strtoupper(
-                ($validated['quartile'] ?? '') . ($validated['indexing_code'] ?? '') ?: 'ANY'
-            );
-
-            $target = KpiTarget::firstOrCreate(
-                [
-                    'kpi_period_id'  => $validated['kpi_period_id'],
-                    'kpi_measure_id' => $validated['kpi_measure_id'],
-                    'scope_type'     => 'STAFF',
-                    'scope_id'       => $staff->id,
-                    'variant_code'   => $variant,
-                ],
-                [
-                    'target_value' => $validated['target_value'],
-                    'description'  => $validated['description'] ?? null,
-                    'created_by'   => $user->id,
-                ],
-            );
-
-            $target->update(['target_value' => $validated['target_value']]);
-
-            $target->criteria()->delete();
-
-            if (! empty($validated['quartile'])) {
-                $target->criteria()->create([
-                    'field_path' => 'quartile', 'operator' => '=', 'value' => $validated['quartile'],
-                ]);
-            }
-
-            if (! empty($validated['indexing_code'])) {
-                // `contains`, never `=` — a paper indexed in Scopus and WoS
-                // must satisfy a Scopus criterion. ARAMS 1.0 used equality
-                // against a SET column and missed exactly those papers.
-                $target->criteria()->create([
-                    'field_path' => 'indexings',
-                    'operator'   => 'contains',
-                    'value'      => strtoupper($validated['indexing_code']),
-                ]);
-            }
-
-            return KpiAssignment::updateOrCreate(
-                ['kpi_target_id' => $target->id, 'staff_profile_id' => $staff->id],
-                [
-                    'assigned_by_staff_profile_id' => $user->staffProfile?->id,
-                    'assigned_at' => now(),
-                    'deadline'    => $validated['deadline'] ?? null,
-                    'status'      => 'OPEN',
-                ],
-            );
-        });
-
-        $this->audit->log(AuditLogger::KPI_ASSIGNED, $assignment, null, $validated);
-
-        if ($staff->user_id) {
-            $this->notifications->kpiAssigned($staff->user_id, [
-                'assignment_id' => $assignment->id,
-                'measure'       => $assignment->target->measure->label,
-                'target_value'  => (float) $assignment->target->target_value,
-                'period'        => $assignment->target->period->code,
-                'deadline'      => $assignment->deadline?->toDateString(),
-            ]);
-        }
-
-        // Approved work already inside the period counts at once — D4 credits
-        // by effective date, so back-dated output is not lost on assignment.
-        $this->calculator->backfillTarget(
-            $assignment->target->fresh(['criteria', 'measure', 'period', 'assignments'])
+        abort_unless(
+            $this->assignments->mayAssign($request->user(), $staff),
+            403,
+            'That lecturer is not in the faculty you serve.',
         );
 
         return response()->json([
-            'data' => $assignment->fresh(['progress', 'target.measure']),
+            'data' => $this->assignments->assign($request->user(), $staff, Arr::except($terms, 'staff_profile_id')),
         ], 201);
+    }
+
+    /**
+     * The same target for several researchers.
+     *
+     * A faculty can have 77 lecturers, and the most common target is the same
+     * for all of them. Everyone must be within the caller's authority or nothing
+     * is assigned: a partly applied list is hard to put right.
+     */
+    public function assignToMany(Request $request): JsonResponse
+    {
+        $terms = $request->validate([
+            'staff_profile_ids'   => ['required', 'array', 'min:1', 'max:200'],
+            'staff_profile_ids.*' => ['integer', 'distinct', 'exists:staff_profiles,id'],
+            ...self::TERMS,
+        ]);
+
+        $user  = $request->user();
+        $staff = StaffProfile::with('user')->findMany($terms['staff_profile_ids']);
+
+        abort_unless(
+            $staff->every(fn (StaffProfile $person) => $this->assignments->mayAssign($user, $person)),
+            403,
+            'The list includes someone who is not in the faculty you serve. Nobody was assigned.',
+        );
+
+        $terms = Arr::except($terms, 'staff_profile_ids');
+
+        DB::transaction(fn () => $staff->each(
+            fn (StaffProfile $person) => $this->assignments->assign($user, $person, $terms)
+        ));
+
+        return response()->json(['data' => ['assigned' => $staff->count()]], 201);
     }
 
     /**

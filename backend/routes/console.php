@@ -1,8 +1,7 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');
+// Malaysian time: reminders arrive at the start of the working day.
+Schedule::command('arams:kpi-deadlines')->dailyAt('08:00')->timezone(config('app.local_timezone'))->withoutOverlapping();
+Schedule::command('arams:clean-up')->dailyAt('02:30')->timezone(config('app.local_timezone'))->withoutOverlapping();

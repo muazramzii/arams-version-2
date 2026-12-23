@@ -35,12 +35,21 @@ To roll back: `php artisan down`, redeploy the previous release, and restore the
 backup from step 1. `migrate:rollback` is proven in CI to undo the schema, but it
 drops the data in the tables it removes, so it is not a substitute for a backup.
 
+## Daily jobs
+
+Something must run Laravel's scheduler, or KPI reminders are not sent and
+expired files are not removed. Docker does this in the `scheduler` service.
+Elsewhere, add one cron entry: `* * * * * cd /path/to/backend && php artisan schedule:run`.
+
+| Job | When (Malaysia time) | Does |
+|---|---|---|
+| `arams:kpi-deadlines` | 08:00 | Reminds at 30, 7 and 1 days; marks overdue targets missed |
+| `arams:clean-up` | 02:30 | Removes expired report files, expired tokens, old failed sign-ins |
+
 ## Known limitations
 
 - The API token is kept in the browser's `localStorage`, so a cross-site
   scripting flaw could read it. Expiry limits the damage; it does not remove it.
-- Expired tokens are rejected but stay in `personal_access_tokens` until
-  `php artisan sanctum:prune-expired` is run on a schedule.
 - Security headers (HSTS, CSP) belong on the web server in front of the app.
 - Credentials used by ARAMS 1.0 mail still need rotating by their owner: see
   `docs/security/mail-credential-rotation.md`.

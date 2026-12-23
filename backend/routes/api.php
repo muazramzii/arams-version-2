@@ -139,6 +139,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Researchers this user may assign to, scoped from their appointment.
         Route::get('assignable-staff', [KpiController::class, 'assignableStaff'])
             ->middleware('role:TDPP,Admin')->name('assignable-staff');
+        Route::post('assign-many', [KpiController::class, 'assignToMany'])->name('assign-many');
         Route::post('assign', [KpiController::class, 'assignToStaff'])
             ->middleware('role:TDPP,Admin')->name('assign');
 

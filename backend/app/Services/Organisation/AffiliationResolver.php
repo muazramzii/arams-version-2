@@ -57,7 +57,7 @@ class AffiliationResolver
      * Faculties with no current TDPP appointment.
      *
      * Under D1 the TDPP is the only validator and there is no Admin fallback,
-     * so a faculty without one cannot process submissions at all. FKAAS has
+     * so a faculty without one cannot process submissions at all. FAST has
      * 77 lecturers and no appointment, which is why this must be a first-class
      * query rather than something discovered when a queue stays empty.
      *

@@ -20,7 +20,7 @@ use Illuminate\Validation\Rule;
  *
  * The appointment endpoints exist because D1 removed the Admin validation
  * fallback: if a faculty has no serving TDPP, nobody can validate there, and
- * the only remedy is an appointment. FKAAS is in exactly that state with 77
+ * the only remedy is an appointment. FAST is in exactly that state with 77
  * lecturers, so this cannot be a database-only operation.
  */
 class AdminController extends Controller
