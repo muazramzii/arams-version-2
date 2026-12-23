@@ -5,13 +5,16 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\ReportDefinition;
 use App\Models\ReportRun;
+use App\Models\StaffProfile;
 use App\Services\Analytics\AnalyticsScope;
 use App\Services\Audit\AuditLogger;
+use App\Services\Reporting\ReportContents;
 use App\Services\Reporting\ReportRunner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
@@ -36,7 +39,7 @@ class ReportController extends Controller
                 'code'              => $d->code,
                 'title'             => $d->title,
                 'description'       => $d->description,
-                'parameter_schema'  => $d->parameter_schema,
+                'options'           => ReportContents::options($d->code),
                 'supported_formats' => ReportRunner::SUPPORTED_FORMATS,
             ]);
 
@@ -53,6 +56,7 @@ class ReportController extends Controller
             'parameters'                        => ['array'],
             'parameters.period_id'              => ['nullable', 'integer', 'exists:kpi_periods,id'],
             'parameters.faculty_id'             => ['nullable', 'integer', 'exists:faculties,id'],
+            'parameters.staff_id'               => ['nullable', 'integer', Rule::exists('staff_profiles', 'id')->whereNull('deleted_at')],
             'parameters.include_unvalidated'    => ['boolean'],
         ]);
 
@@ -68,6 +72,18 @@ class ReportController extends Controller
         // Scope is fixed at generation and baked into the artifact, so a
         // faculty report cannot later be widened by replaying its parameters.
         $scope = AnalyticsScope::for($request->user());
+
+        $staffId = $validated['parameters']['staff_id'] ?? null;
+
+        if ($staffId !== null) {
+            abort_unless(
+                $scope->canSeeStaff(StaffProfile::findOrFail($staffId)),
+                403,
+                'You may not make a report about that researcher.',
+            );
+        } elseif ($definition->code === 'LECTURER_PROFILE' && $scope->staffProfileId === null) {
+            throw ValidationException::withMessages(['parameters.staff_id' => 'Choose a researcher.']);
+        }
 
         $run = $this->runner->run(
             $definition,

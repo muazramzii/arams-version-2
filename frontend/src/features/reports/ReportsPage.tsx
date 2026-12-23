@@ -5,12 +5,21 @@ import { Checkbox, Field, FormError, Select } from "../../components/Form";
 import { Entries, Entry, FormSection, Page, Section } from "../../components/Page";
 import { Pager, useListParams } from "../../components/Pager";
 import { Empty, Loaded } from "../../components/States";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { formatMomentDay, formatMomentTime, plural } from "../../lib/format";
 import type { Envelope, KpiPeriod, Paged } from "../../types/api";
 import { useAuth } from "../auth/AuthContext";
+import { ResearcherPicker, type Person } from "./ResearcherPicker";
 
-type Definition = { code: string; title: string; description: string | null };
+type Option = "period_id" | "faculty_id" | "staff_id" | "include_unvalidated";
+
+type Definition = {
+  code: string;
+  title: string;
+  description: string | null;
+  /** The choices this report applies. The rest are not offered. */
+  options: Option[];
+};
 
 type Run = {
   id: number;
@@ -34,7 +43,7 @@ export function ReportsPage() {
   return (
     <Page
       title="Reports"
-      lead={user && `Spreadsheets of approved research, covering ${SCOPE[user.role]}.`}
+      lead={user && `Spreadsheets covering ${SCOPE[user.role]}.`}
     >
       <Generate />
       <Section title={user?.role === "Admin" ? "Reports made in ARAMS" : "Reports you have made"} note="A file is kept for 30 days. After that, make the report again.">
@@ -51,6 +60,7 @@ function Generate() {
   const [code, setCode] = useState("");
   const [period, setPeriod] = useState("");
   const [faculty, setFaculty] = useState("");
+  const [person, setPerson] = useState<Person | null>(null);
   const [unvalidated, setUnvalidated] = useState(false);
 
   const definitions = useQuery({
@@ -69,21 +79,24 @@ function Generate() {
     enabled: isAdmin,
   });
 
+  const definition = definitions.data?.data.find((option) => option.code === code);
+  const offers = (option: Option) => definition?.options.includes(option) ?? false;
+
   const generate = useMutation({
     mutationFn: () =>
       api.post<Envelope<Run>>("/reports/runs", {
         code,
         format: "CSV",
         parameters: {
-          ...(period && { period_id: Number(period) }),
-          ...(faculty && { faculty_id: Number(faculty) }),
-          ...(unvalidated && { include_unvalidated: true }),
+          ...(offers("period_id") && period && { period_id: Number(period) }),
+          ...(offers("faculty_id") && faculty && { faculty_id: Number(faculty) }),
+          ...(offers("staff_id") && person && { staff_id: person.id }),
+          ...(offers("include_unvalidated") && unvalidated && { include_unvalidated: true }),
         },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reports", "runs"] }),
   });
 
-  const description = definitions.data?.data.find((definition) => definition.code === code)?.description;
 
   return (
     <form
@@ -93,8 +106,11 @@ function Generate() {
       }}
     >
       <FormSection title="Make a report" note="It opens in Excel, Google Sheets or any other spreadsheet.">
-        <Field label="Report" hint={description}>
-          <Select value={code} onChange={(event) => setCode(event.target.value)}>
+        <Field label="Report" hint={definition?.description}>
+          <Select value={code} onChange={(event) => {
+              setCode(event.target.value);
+              generate.reset();
+            }}>
             <option value="">Choose one</option>
             {definitions.data?.data.map((definition) => (
               <option key={definition.code} value={definition.code}>
@@ -103,18 +119,28 @@ function Generate() {
             ))}
           </Select>
         </Field>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Period" optional>
-            <Select value={period} onChange={(event) => setPeriod(event.target.value)}>
-              <option value="">All time</option>
-              {periods.data?.data.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {isAdmin && (
+        {user?.role !== "Lecturer" && offers("staff_id") && (
+          <ResearcherPicker
+            selected={person}
+            onSelect={setPerson}
+            optional={!isAdmin}
+            error={generate.error instanceof ApiError ? generate.error.errors?.["parameters.staff_id"]?.[0] : undefined}
+          />
+        )}
+        <div className="grid gap-5 empty:hidden sm:grid-cols-2">
+          {offers("period_id") && (
+            <Field label="Period" optional>
+              <Select value={period} onChange={(event) => setPeriod(event.target.value)}>
+                <option value="">All time</option>
+                {periods.data?.data.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {isAdmin && offers("faculty_id") && (
             <Field label="Faculty" optional>
               <Select value={faculty} onChange={(event) => setFaculty(event.target.value)}>
                 <option value="">Every faculty</option>
@@ -127,11 +153,13 @@ function Generate() {
             </Field>
           )}
         </div>
-        <Checkbox
-          label="Include records that are not approved yet"
-          checked={unvalidated}
-          onChange={(event) => setUnvalidated(event.target.checked)}
-        />
+        {offers("include_unvalidated") && (
+          <Checkbox
+            label="Include records that are not approved yet"
+            checked={unvalidated}
+            onChange={(event) => setUnvalidated(event.target.checked)}
+          />
+        )}
         <FormError error={generate.error ?? definitions.error} />
         <div className="flex flex-wrap items-center gap-4">
           <Button type="submit" variant="primary" disabled={generate.isPending}>

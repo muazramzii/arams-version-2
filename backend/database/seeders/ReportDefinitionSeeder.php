@@ -54,7 +54,7 @@ class ReportDefinitionSeeder extends Seeder
                     'period_id'   => ['type' => 'integer', 'required' => false],
                     'faculty_id'  => ['type' => 'integer', 'required' => false],
                     'staff_id'    => ['type' => 'integer', 'required' => false],
-                    'format'      => ['type' => 'string',  'enum' => ['PDF', 'XLSX', 'CSV']],
+                    'format'      => ['type' => 'string',  'enum' => ['CSV']],
                     // Default is approved-only. Anything else must be asked for
                     // explicitly and stamps a banner on the output.
                     'include_unvalidated' => ['type' => 'boolean', 'default' => false],
