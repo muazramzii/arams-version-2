@@ -5,7 +5,10 @@ namespace App\Services\Audit;
 use App\Models\AuditEvent;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Str;
 
 /**
  * Single entry point for the audit trail.
@@ -52,6 +55,16 @@ class AuditLogger
     public const REPORT_GENERATED    = 'report.generated';
     public const REPORT_DOWNLOADED   = 'report.downloaded';
 
+    /**
+     * Context safe to copy into the operational log. Everything else — remarks,
+     * names, email addresses, before/after values — stays in the audit table,
+     * which has access control; log files usually do not.
+     */
+    private const LOGGABLE_CONTEXT = [
+        'revision', 'faculty_id', 'definition', 'rows', 'scope',
+        'kpi_target_id', 'kpi_measure_id', 'kpi_period_id', 'scope_type',
+    ];
+
     public function log(
         string $action,
         ?Model $subject = null,
@@ -60,7 +73,7 @@ class AuditLogger
     ): AuditEvent {
         $user = Auth::user();
 
-        return AuditEvent::create([
+        $event = AuditEvent::create([
             'actor_user_id'  => $user?->id,
             'actor_role'     => $user?->role?->value,
             'action'         => $action,
@@ -71,6 +84,33 @@ class AuditLogger
             'ip_address'     => Request::ip(),
             'user_agent'     => substr((string) Request::userAgent(), 0, 255),
         ]);
+
+        $this->writeOperationalLog($event, $context ?? []);
+
+        return $event;
+    }
+
+    /**
+     * One structured line per business event.
+     *
+     * The audit table answers "who did what to this record" for years; this
+     * line answers "what was the system doing at 14:03" next to errors and
+     * slow requests. Written after commit, so a rolled-back action never
+     * appears to have happened.
+     */
+    private function writeOperationalLog(AuditEvent $event, array $context): void
+    {
+        $line = array_filter([
+            'actor_id'    => $event->actor_user_id,
+            'actor_role'  => $event->actor_role,
+            'entity_type' => $event->auditable_type
+                ? Str::snake(class_basename($event->auditable_type))
+                : null,
+            'entity_id'   => $event->auditable_id,
+            ...array_intersect_key($context, array_flip(self::LOGGABLE_CONTEXT)),
+        ], fn ($value) => $value !== null);
+
+        DB::afterCommit(fn () => Log::info($event->action, $line));
     }
 
     /**
