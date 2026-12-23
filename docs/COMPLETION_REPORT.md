@@ -114,10 +114,10 @@ or padding commits. The exact commit count is in the history itself.
 
 | Period | Work |
 |---|---|
-| Before PR 2 | Phases 0 to 6, up to `ae5d765` |
-| 1 September | CI foundation: `da59380`, `e579013`, `484ceca`, `e9ee0d7` |
-| 24 November | Test harness, research, CI guards, mail clean-up: `49553d6` to `3590ea2` |
-| 23 December | Security, Docker, logging, speed, KPI, interface, reports, QA: `142d0c3` onward |
+| Before PR 2 | Phases 0 to 6, up to `f07aa8b` |
+| 1 September | CI foundation: `16831c5`, `8c81d98`, `a715c9c`, `f075727` |
+| 24 November | Test harness, research, CI guards, mail clean-up: `0e5333a` to `4e853a7` |
+| 23 December | Security, Docker, logging, speed, KPI, interface, reports, QA: `8ca5021` onward |
 
 ## 14. Pull Request Summary
 
