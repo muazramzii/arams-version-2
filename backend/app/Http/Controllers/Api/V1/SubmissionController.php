@@ -153,6 +153,14 @@ class SubmissionController extends Controller
         ));
     }
 
+    /** Put a claimed submission back, for a colleague to pick up. */
+    public function release(Submission $submission, Request $request): SubmissionResource
+    {
+        $this->authorize('decide', $submission);
+
+        return new SubmissionResource($this->submissions->release($submission, $request->user()));
+    }
+
     /** Which moves this user may make right now — drives the UI's buttons. */
     public function transitions(Submission $submission, Request $request): JsonResponse
     {
