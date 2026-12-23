@@ -17,14 +17,23 @@ export class ApiError extends Error {
   readonly detail: string;
   /** Field-level validation messages, keyed by input name. */
   readonly errors?: Record<string, string[]>;
+  /** Finds this failure in the server log. Sent with server errors only. */
+  readonly requestId?: string;
 
-  constructor(status: number, title: string, detail: string, errors?: Record<string, string[]>) {
+  constructor(
+    status: number,
+    title: string,
+    detail: string,
+    errors?: Record<string, string[]>,
+    requestId?: string,
+  ) {
     super(detail || title);
     this.name = "ApiError";
     this.status = status;
     this.title = title;
     this.detail = detail;
     this.errors = errors;
+    this.requestId = requestId;
   }
 
   /** First message for a given field, for inline form feedback. */
@@ -39,16 +48,16 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
+/** Fired when the server no longer accepts the session. AuthProvider listens. */
+export const SESSION_ENDED = "arams:session-ended";
+
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
-  signal?: AbortSignal;
 };
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, query, signal } = options;
-
+async function send(path: string, { method = "GET", body, query }: RequestOptions, accept: string) {
   const url = new URL(`${BASE_URL}${path}`, window.location.origin);
   Object.entries(query ?? {}).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== "") {
@@ -57,41 +66,47 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   });
 
   const token = tokenStore.get();
+  const isForm = body instanceof FormData;
 
-  const response = await fetch(url.toString(), {
-    method,
-    signal,
-    headers: {
-      Accept: "application/json",
-      ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
-  if (response.status === 204) {
-    return undefined as T;
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), {
+      method,
+      headers: {
+        Accept: accept,
+        // The browser sets the boundary itself for a file upload.
+        ...(body && !isForm ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: isForm ? body : body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "No connection", "ARAMS could not be reached. Check your connection, then try again.");
   }
 
-  const isJson = response.headers.get("content-type")?.includes("application/json");
+  if (response.ok) return response;
+
+  const isJson = response.headers.get("content-type")?.includes("json");
   const payload = isJson ? await response.json() : null;
 
-  if (!response.ok) {
-    // An expired or revoked token should not leave the UI in a half-signed-in
-    // state — drop it and let the router send the user to the login screen.
-    if (response.status === 401) {
-      tokenStore.clear();
-    }
-
-    throw new ApiError(
-      response.status,
-      payload?.title ?? "Request failed",
-      payload?.detail ?? response.statusText,
-      payload?.errors,
-    );
+  // A revoked or expired token must not leave the page looking signed in.
+  if (response.status === 401 && token) {
+    tokenStore.clear();
+    window.dispatchEvent(new Event(SESSION_ENDED));
   }
 
-  return payload as T;
+  throw new ApiError(
+    response.status,
+    payload?.title ?? "Request failed",
+    payload?.detail ?? "ARAMS could not complete that request. Try again in a moment.",
+    payload?.errors,
+    payload?.request_id,
+  );
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await send(path, options, "application/json");
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
 export const api = {
@@ -99,17 +114,6 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: "POST", body }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: "PUT", body }),
   delete: <T>(path: string, body?: unknown) => request<T>(path, { method: "DELETE", body }),
-  /** Reports come back as a file, not JSON. */
-  download: async (path: string) => {
-    const token = tokenStore.get();
-    const response = await fetch(`${BASE_URL}${path}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-
-    if (!response.ok) {
-      throw new ApiError(response.status, "Download failed", "The report could not be downloaded.");
-    }
-
-    return response.blob();
-  },
+  /** Reports and photos come back as a file, not JSON. */
+  download: async (path: string) => (await send(path, {}, "*/*")).blob(),
 };

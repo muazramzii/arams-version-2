@@ -1,181 +1,188 @@
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Button, ButtonLink } from "../../components/Button";
+import { Checkbox, Field, Select } from "../../components/Form";
+import { Entries, Page } from "../../components/Page";
+import { Pager, SearchInput, useListParams } from "../../components/Pager";
+import { Empty, Loaded } from "../../components/States";
+import { STATUS_OPTIONS } from "../../components/Status";
+import { Work } from "../../components/Work";
 import { api } from "../../lib/api";
-import {
-  Button,
-  Card,
-  Chip,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  Select,
-  StatusBadge,
-  Table,
-  Td,
-  Th,
-} from "../../components/ui";
-import { NewRecordDialog } from "./NewRecordDialog";
-import type { Envelope, ResearchRecord } from "../../types/api";
-
-const TYPES = [
-  { value: "", label: "All types" },
-  { value: "PUBLICATION", label: "Publications" },
-  { value: "GRANT", label: "Grants" },
-  { value: "IP_RECORD", label: "Intellectual property" },
-  { value: "RESEARCH_INCOME", label: "Research income" },
-  { value: "AWARD", label: "Awards" },
-];
+import { formatWorkDate, plural, TYPES } from "../../lib/format";
+import type { Paged, ResearchRecord } from "../../types/api";
+import { useAuth } from "../auth/AuthContext";
 
 export function ResearchListPage() {
-  const [params, setParams] = useSearchParams();
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const { user, can } = useAuth();
+  const { get, page, set } = useListParams();
 
-  const type = params.get("type") ?? "";
-  const needsDate = params.get("needs_date") === "1";
+  const search = get("search");
+  const type = get("type");
+  const status = get("status");
+  const needsDate = get("needs_date") === "1";
+  const filtered = Boolean(search || type || status || needsDate);
+
+  // A TDPP may also read their faculty's approved work, and an Admin everyone's.
+  const mayWiden = user?.role === "Admin" || can.validate;
+  const mine = !(mayWiden && get("view") === "all");
+  const wideLabel = user?.role === "Admin" ? "Everyone" : "My faculty";
 
   const query = useQuery({
-    queryKey: ["research-records", type, needsDate],
+    queryKey: ["research-records", { search, type, status, needsDate, mine, page }],
     queryFn: () =>
-      api.get<Envelope<ResearchRecord[]>>("/research-records", {
-        type: type || undefined,
+      api.get<Paged<ResearchRecord>>("/research-records", {
+        search,
+        type,
+        status,
         needs_date_backfill: needsDate || undefined,
+        mine: mine ? 1 : undefined,
+        page,
       }),
+    placeholderData: keepPreviousData,
   });
 
-  const records = query.data?.data ?? [];
-
-  function setParam(key: string, value: string) {
-    const next = new URLSearchParams(params);
-    value ? next.set(key, value) : next.delete(key);
-    setParams(next, { replace: true });
-  }
+  const clear = () => set({ search: null, type: null, status: null, needs_date: null });
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-serif text-xl font-semibold tracking-tight">My Research</h1>
-          <p className="mt-0.5 text-[13px] text-[--color-ink-3]">
-            Every record you own, at any stage of validation.
-          </p>
-        </div>
-        <Button variant="primary" onClick={() => setDialogOpen(true)}>
-          Add record
-        </Button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          aria-label="Filter by type"
-          className="w-auto"
-          value={type}
-          onChange={(e) => setParam("type", e.target.value)}
-        >
-          {TYPES.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
-          ))}
-        </Select>
-
-        <label className="flex items-center gap-1.5 text-[12px] text-[--color-ink-2]">
-          <input
-            type="checkbox"
-            checked={needsDate}
-            onChange={(e) => setParam("needs_date", e.target.checked ? "1" : "")}
-          />
-          Missing an effective date
-        </label>
-
-        {(type || needsDate) && (
-          <Button size="sm" variant="ghost" onClick={() => setParams({}, { replace: true })}>
-            Clear filters
-          </Button>
+    <Page
+      title={mine ? "My research" : user?.role === "Admin" ? "All research" : "Research in my faculty"}
+      lead={
+        mine
+          ? "Everything you have recorded, newest first. A record counts once your TDPP approves it."
+          : undefined
+      }
+      actions={
+        <ButtonLink to="/research/new" variant="primary">
+          Add a record
+        </ButtonLink>
+      }
+    >
+      <div className="flex flex-col gap-6">
+        {mayWiden && (
+          <div role="group" aria-label="Whose research" className="flex gap-2">
+            {[
+              { label: "Mine", active: mine, view: null },
+              { label: wideLabel, active: !mine, view: "all" },
+            ].map((option) => (
+              <Button
+                key={option.label}
+                aria-pressed={option.active}
+                className={option.active ? "border-brand bg-brand-soft" : undefined}
+                onClick={() => set({ view: option.view })}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
         )}
-      </div>
 
-      <Card>
-        {query.isLoading && <LoadingState rows={5} label="Loading research records" />}
-        {query.isError && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
+        <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_14rem_14rem_auto]">
+          <Field label={mine ? "Search by title" : "Search by title or author"} optional className="[&_label>span]:sr-only">
+            <SearchInput value={search} onSearch={(value) => set({ search: value })} />
+          </Field>
+          <Field label="Type" optional className="[&_label>span]:sr-only">
+            <Select value={type} onChange={(event) => set({ type: event.target.value })}>
+              <option value="">All types</option>
+              {TYPES.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.many}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Stage" optional className="[&_label>span]:sr-only">
+            <Select value={status} onChange={(event) => set({ status: event.target.value })}>
+              <option value="">Every stage</option>
+              {STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Checkbox
+            label="Missing a date"
+            className="md:min-h-11"
+            checked={needsDate}
+            onChange={(event) => set({ needs_date: event.target.checked ? "1" : null })}
+          />
+        </div>
 
-        {query.data && records.length === 0 && (
-          <EmptyState
-            title={needsDate || type ? "Nothing matches those filters" : "No research records yet"}
-            description={
-              needsDate || type
-                ? "Try clearing the filters."
-                : "Add a publication, grant, IP record, income entry or award to get started."
-            }
-            action={
-              needsDate || type ? (
-                <Button size="sm" onClick={() => setParams({}, { replace: true })}>
-                  Clear filters
-                </Button>
+        <Loaded query={query} loading="Loading the list">
+          {({ data: records, meta }) =>
+            records.length === 0 ? (
+              filtered ? (
+                <Empty title="No record matches those filters" action={<Button onClick={clear}>Clear the filters</Button>} />
+              ) : mine ? (
+                <Empty
+                  title="You have not recorded any research yet"
+                  action={
+                    <ButtonLink to="/research/new" variant="primary">
+                      Add your first record
+                    </ButtonLink>
+                  }
+                >
+                  Add a publication, grant, income, intellectual property or award. You can save it as a draft and finish
+                  it later.
+                </Empty>
               ) : (
-                <Button size="sm" variant="primary" onClick={() => setDialogOpen(true)}>
-                  Add record
-                </Button>
+                <Empty title="No approved research yet">Work appears here once a TDPP approves it.</Empty>
+              )
+            ) : (
+              <div aria-busy={query.isPlaceholderData}>
+                <p role="status" className="border-b-2 border-brand pb-2 text-ink-2">
+                  {plural(meta.total, "record")}
+                </p>
+                <WorksByYear records={records} showAuthor={!mine} />
+                <Pager meta={meta} onPage={(next) => set({ page: String(next) })} />
+              </div>
+            )
+          }
+        </Loaded>
+      </div>
+    </Page>
+  );
+}
+
+/** The year hangs in the margin once, beside the first work it covers. */
+function WorksByYear({ records, showAuthor }: { records: ResearchRecord[]; showAuthor: boolean }) {
+  const yearOf = (record: ResearchRecord) =>
+    formatWorkDate(record.effective_date, record.effective_date_precision)?.slice(-4) ?? null;
+
+  return (
+    <Entries label="Research records">
+      {records.map((record, index) => {
+        const year = yearOf(record);
+        const repeated = index > 0 && yearOf(records[index - 1]) === year;
+        const date = formatWorkDate(record.effective_date, record.effective_date_precision);
+
+        return (
+          <Work
+            key={record.id}
+            margin={
+              year === null ? (
+                <span className="font-semibold text-alert">No date</span>
+              ) : (
+                <span
+                  className={
+                    repeated
+                      ? "md:sr-only"
+                      : "font-serif text-xl font-semibold leading-snug text-ink md:text-2xl md:leading-none"
+                  }
+                >
+                  {year}
+                </span>
               )
             }
-          />
-        )}
-
-        {records.length > 0 && (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Title</Th>
-                <Th>Type</Th>
-                <Th>Effective date</Th>
-                <Th>Status</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {records.map((record) => (
-                <tr key={record.id} className="hover:bg-[--color-surface-2]">
-                  <Td>
-                    {record.submission ? (
-                      <Link
-                        className="font-medium hover:text-[--color-accent]"
-                        to={`/submissions/${record.submission.id}`}
-                      >
-                        {record.display_title}
-                      </Link>
-                    ) : (
-                      <span className="font-medium">{record.display_title}</span>
-                    )}
-                  </Td>
-                  <Td className="whitespace-nowrap text-[--color-ink-3]">
-                    {record.type?.replace("_", " ").toLowerCase()}
-                  </Td>
-                  <Td className="tabular whitespace-nowrap">
-                    {record.needs_date_backfill ? (
-                      <Chip tone="warn">No date</Chip>
-                    ) : (
-                      <span>
-                        {record.effective_date}
-                        {record.effective_date_precision === "YEAR" && (
-                          <span className="ml-1 text-[10px] text-[--color-ink-3]">(year)</span>
-                        )}
-                      </span>
-                    )}
-                  </Td>
-                  <Td>
-                    {record.submission ? (
-                      <StatusBadge status={record.submission.status} />
-                    ) : (
-                      <span className="text-[--color-ink-3]">—</span>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-
-      <NewRecordDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
-    </div>
+            to={record.submission ? `/submissions/${record.submission.id}` : undefined}
+            title={record.display_title}
+            author={showAuthor ? record.owner?.full_name : null}
+            type={record.type}
+            status={record.submission?.status}
+          >
+            {date && date.length > 4 && <p className="mt-1 text-ink-3">{date}</p>}
+          </Work>
+        );
+      })}
+    </Entries>
   );
 }

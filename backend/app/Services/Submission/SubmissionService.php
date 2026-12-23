@@ -144,6 +144,22 @@ class SubmissionService
         return $submission;
     }
 
+    /** Hand a claimed submission back to the queue, keeping its place in it. */
+    public function release(Submission $submission, User $actor): Submission
+    {
+        $this->stateMachine->assertTransition($actor, $submission, SubmissionStatus::Submitted);
+
+        $submission->update([
+            'status'     => SubmissionStatus::Submitted,
+            'claimed_by' => null,
+            'claimed_at' => null,
+        ]);
+
+        $this->audit->log(AuditLogger::RELEASED, $submission);
+
+        return $submission;
+    }
+
     /**
      * Record a decision.
      *

@@ -83,7 +83,7 @@ class ResearchRecordController extends Controller
         $this->authorize('view', $researchRecord);
 
         return new ResearchRecordResource(
-            $researchRecord->load(['researchType', 'owner', 'submission.reviews.reviewer'])
+            $researchRecord->load(['researchType', 'owner', 'attributedFaculty', 'submission.reviews.reviewer'])
         );
     }
 

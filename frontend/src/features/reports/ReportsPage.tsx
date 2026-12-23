@@ -1,185 +1,231 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../lib/api";
-import {
-  Button,
-  Card,
-  CardHeader,
-  Chip,
-  EmptyState,
-  ErrorState,
-  Field,
-  LoadingState,
-  Select,
-  Table,
-  Td,
-  Th,
-} from "../../components/ui";
-import type { Envelope } from "../../types/api";
+import { Button } from "../../components/Button";
+import { Checkbox, Field, FormError, Select } from "../../components/Form";
+import { Entries, Entry, FormSection, Page, Section } from "../../components/Page";
+import { Pager, useListParams } from "../../components/Pager";
+import { Empty, Loaded } from "../../components/States";
+import { api } from "../../lib/api";
+import { formatMomentDay, formatMomentTime, plural } from "../../lib/format";
+import type { Envelope, KpiPeriod, Paged } from "../../types/api";
+import { useAuth } from "../auth/AuthContext";
 
-type Definition = {
-  code: string;
-  title: string;
-  description: string | null;
-  supported_formats: string[];
-};
+type Definition = { code: string; title: string; description: string | null };
 
 type Run = {
   id: number;
   definition: string | null;
   title: string | null;
-  format: string;
   status: string;
   row_count: number | null;
-  scope_type: string | null;
-  file_hash: string | null;
   generated_at: string | null;
   expires_at: string | null;
 };
 
+const SCOPE = {
+  Admin: "the whole university",
+  TDPP: "your faculty",
+  Lecturer: "your own research",
+} as const;
+
 export function ReportsPage() {
+  const { user } = useAuth();
+
+  return (
+    <Page
+      title="Reports"
+      lead={user && `Spreadsheets of approved research, covering ${SCOPE[user.role]}.`}
+    >
+      <Generate />
+      <Section title={user?.role === "Admin" ? "Reports made in ARAMS" : "Reports you have made"} note="A file is kept for 30 days. After that, make the report again.">
+        <Runs />
+      </Section>
+    </Page>
+  );
+}
+
+function Generate() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
+  const isAdmin = user?.role === "Admin";
   const [code, setCode] = useState("");
-  const [format, setFormat] = useState("CSV");
+  const [period, setPeriod] = useState("");
+  const [faculty, setFaculty] = useState("");
+  const [unvalidated, setUnvalidated] = useState(false);
 
   const definitions = useQuery({
     queryKey: ["reports", "definitions"],
     queryFn: () => api.get<Envelope<Definition[]>>("/reports/definitions"),
+    staleTime: 10 * 60_000,
   });
-
-  const runs = useQuery({
-    queryKey: ["reports", "runs"],
-    queryFn: () => api.get<Envelope<Run[]>>("/reports/runs"),
+  const periods = useQuery({
+    queryKey: ["kpi", "periods"],
+    queryFn: () => api.get<Envelope<KpiPeriod[]>>("/kpi/periods"),
+    staleTime: 10 * 60_000,
+  });
+  const faculties = useQuery({
+    queryKey: ["admin", "faculties"],
+    queryFn: () => api.get<Envelope<{ id: number; code: string; name: string }[]>>("/admin/faculties"),
+    enabled: isAdmin,
   });
 
   const generate = useMutation({
-    mutationFn: () => api.post<Envelope<Run>>("/reports/runs", { code, format, parameters: {} }),
+    mutationFn: () =>
+      api.post<Envelope<Run>>("/reports/runs", {
+        code,
+        format: "CSV",
+        parameters: {
+          ...(period && { period_id: Number(period) }),
+          ...(faculty && { faculty_id: Number(faculty) }),
+          ...(unvalidated && { include_unvalidated: true }),
+        },
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reports", "runs"] }),
   });
 
-  const error = generate.error instanceof ApiError ? generate.error : null;
-  const available = definitions.data?.data ?? [];
-  const selected = available.find((definition) => definition.code === code);
-
-  async function download(run: Run) {
-    const blob = await api.download(`/reports/runs/${run.id}/download`);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${run.definition ?? "report"}-${run.id}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
+  const description = definitions.data?.data.find((definition) => definition.code === code)?.description;
 
   return (
-    <div className="flex flex-col gap-5">
-      <div>
-        <h1 className="font-serif text-xl font-semibold tracking-tight">Reports</h1>
-        <p className="mt-0.5 text-[13px] text-[--color-ink-3]">
-          Generated from validated records, scoped to what you may see.
-        </p>
-      </div>
-
-      <Card>
-        <CardHeader title="Generate a report" />
-        {definitions.isLoading && <LoadingState rows={2} />}
-        {definitions.isError && (
-          <ErrorState error={definitions.error} onRetry={() => definitions.refetch()} />
-        )}
-        {definitions.data && (
-          <>
-            <div className="flex flex-wrap items-end gap-3 p-4">
-              <div className="min-w-56 flex-1">
-                <Field label="Report">
-                  <Select value={code} onChange={(event) => setCode(event.target.value)}>
-                    <option value="">Choose a report…</option>
-                    {available.map((definition) => (
-                      <option key={definition.code} value={definition.code}>
-                        {definition.title}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </div>
-              <div className="w-32">
-                <Field label="Format">
-                  <Select value={format} onChange={(event) => setFormat(event.target.value)}>
-                    <option value="CSV">CSV</option>
-                    <option value="XLSX">Excel</option>
-                    <option value="PDF">PDF</option>
-                  </Select>
-                </Field>
-              </div>
-              <Button
-                variant="primary"
-                disabled={!code || generate.isPending}
-                onClick={() => generate.mutate()}
-              >
-                {generate.isPending ? "Generating…" : "Generate"}
-              </Button>
-            </div>
-
-            {selected?.description && (
-              <p className="px-4 pb-3 text-[12px] text-[--color-ink-3]">{selected.description}</p>
-            )}
-            {selected && !selected.supported_formats.includes(format) && (
-              <p className="px-4 pb-4 text-[12px] text-[--color-warn]">
-                {format} is not available yet — only {selected.supported_formats.join(", ")}.
-              </p>
-            )}
-          </>
-        )}
-        {error && (
-          <p role="alert" className="px-4 pb-4 text-[12px] text-[--color-crit]">
-            {error.detail}
-          </p>
-        )}
-      </Card>
-
-      <Card>
-        <CardHeader title="Generated reports" />
-        {runs.isLoading && <LoadingState rows={3} />}
-        {runs.isError && <ErrorState error={runs.error} onRetry={() => runs.refetch()} />}
-        {runs.data && runs.data.data.length === 0 && (
-          <EmptyState title="No reports yet" description="Generate one above." />
-        )}
-        {runs.data && runs.data.data.length > 0 && (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Report</Th>
-                <Th>Scope</Th>
-                <Th>Rows</Th>
-                <Th>Generated</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data.data.map((run) => (
-                <tr key={run.id}>
-                  <Td>{run.title ?? run.definition}</Td>
-                  <Td>
-                    <Chip>{run.scope_type ?? "—"}</Chip>
-                  </Td>
-                  <Td className="tabular">{run.row_count ?? "—"}</Td>
-                  <Td className="tabular whitespace-nowrap">
-                    {run.generated_at?.slice(0, 10) ?? "—"}
-                  </Td>
-                  <Td>
-                    {run.status === "READY" ? (
-                      <Button size="sm" onClick={() => download(run)}>
-                        Download
-                      </Button>
-                    ) : (
-                      <Chip tone={run.status === "FAILED" ? "crit" : "neutral"}>{run.status}</Chip>
-                    )}
-                  </Td>
-                </tr>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        generate.mutate();
+      }}
+    >
+      <FormSection title="Make a report" note="It opens in Excel, Google Sheets or any other spreadsheet.">
+        <Field label="Report" hint={description}>
+          <Select value={code} onChange={(event) => setCode(event.target.value)}>
+            <option value="">Choose one</option>
+            {definitions.data?.data.map((definition) => (
+              <option key={definition.code} value={definition.code}>
+                {definition.title}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Period" optional>
+            <Select value={period} onChange={(event) => setPeriod(event.target.value)}>
+              <option value="">All time</option>
+              {periods.data?.data.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
               ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-    </div>
+            </Select>
+          </Field>
+          {isAdmin && (
+            <Field label="Faculty" optional>
+              <Select value={faculty} onChange={(event) => setFaculty(event.target.value)}>
+                <option value="">Every faculty</option>
+                {faculties.data?.data.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name} ({option.code})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+        <Checkbox
+          label="Include records that are not approved yet"
+          checked={unvalidated}
+          onChange={(event) => setUnvalidated(event.target.checked)}
+        />
+        <FormError error={generate.error ?? definitions.error} />
+        <div className="flex flex-wrap items-center gap-4">
+          <Button type="submit" variant="primary" disabled={generate.isPending}>
+            {generate.isPending ? "Making the report" : "Make the report"}
+          </Button>
+          <p role="status" className="text-ink-2">
+            {generate.isSuccess && `Ready, with ${plural(generate.data.data.row_count ?? 0, "row")}. It is listed below.`}
+          </p>
+        </div>
+      </FormSection>
+    </form>
+  );
+}
+
+function Runs() {
+  const { page, set } = useListParams();
+  const [now] = useState(() => Date.now());
+  const runs = useQuery({
+    queryKey: ["reports", "runs", page],
+    queryFn: () => api.get<Paged<Run>>("/reports/runs", { page }),
+    placeholderData: keepPreviousData,
+  });
+
+  const download = useMutation({
+    mutationFn: async (run: Run) => {
+      const url = URL.createObjectURL(await api.download(`/reports/runs/${run.id}/download`));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${run.definition ?? "report"}-${run.id}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+  });
+
+  return (
+    <>
+      {download.error && (
+        <div className="mt-4">
+          <FormError error={download.error} />
+        </div>
+      )}
+      <Loaded query={runs} loading="Loading your reports">
+        {({ data, meta }) =>
+          data.length === 0 ? (
+            <Empty title="No report has been made yet">Choose one above. It will be listed here to download.</Empty>
+          ) : (
+            <>
+            <Entries label="Reports">
+              {data.map((run) => {
+                const expired = run.expires_at !== null && Date.parse(run.expires_at) < now;
+
+                return (
+                  <Entry
+                    key={run.id}
+                    margin={
+                      run.generated_at && (
+                        <>
+                          {formatMomentDay(run.generated_at)}
+                          <span className="md:block"> {formatMomentTime(run.generated_at)}</span>
+                        </>
+                      )
+                    }
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                      <div>
+                        <p className="font-semibold">{run.title ?? run.definition}</p>
+                        <p className="text-ink-2">
+                          {run.status === "FAILED"
+                            ? "This report could not be made. Try making it again."
+                            : expired
+                              ? "The file has been removed. Make the report again to download it."
+                              : plural(run.row_count ?? 0, "row")}
+                        </p>
+                      </div>
+                      {run.status === "READY" && !expired && (
+                        <Button
+                          size="sm"
+                          aria-label={`Download ${run.title ?? "report"}`}
+                          disabled={download.isPending && download.variables?.id === run.id}
+                          onClick={() => download.mutate(run)}
+                        >
+                          Download
+                        </Button>
+                      )}
+                    </div>
+                  </Entry>
+                );
+              })}
+            </Entries>
+            <Pager meta={meta} onPage={(next) => set({ page: String(next) })} />
+            </>
+          )
+        }
+      </Loaded>
+    </>
   );
 }

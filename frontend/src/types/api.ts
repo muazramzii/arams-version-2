@@ -12,15 +12,21 @@ export type SubmissionStatus =
 
 export type DatePrecision = "DAY" | "MONTH" | "YEAR" | "UNKNOWN";
 
+export type Envelope<T> = { data: T };
+export type PageMeta = { current_page: number; last_page: number; per_page: number; total: number };
+export type Paged<T, Extra = unknown> = { data: T[]; meta: PageMeta & Extra };
+
 export type AuthUser = {
   id: number;
   email: string;
   role: Role;
   staff: { id: number; staff_no: string; full_name: string; title: string | null } | null;
   faculty: { id: number; code: string; name: string } | null;
-  /** Faculties this user may validate for — empty unless a serving TDPP. */
+  /** Faculties this user may validate for. Empty unless a serving TDPP. */
   validates_faculties: number[];
 };
+
+type Owner = { id: number; full_name: string; staff_no: string };
 
 export type Review = {
   id: number;
@@ -41,22 +47,16 @@ export type ResearchRecord = {
   effective_date: string | null;
   effective_date_precision: DatePrecision;
   needs_date_backfill: boolean;
-  attributed_faculty_id: number | null;
-  attribution_basis: string | null;
-  owner: { id: number; full_name: string; staff_no: string } | null;
-  submission: {
-    id: number;
-    status: SubmissionStatus;
-    current_revision: number;
-    submitted_at: string | null;
-    decided_at: string | null;
-    approver_unknown: boolean;
-    editable: boolean;
-    reviews: Review[] | null;
-  } | null;
-  detail?: Record<string, unknown> | null;
-  deleted_at: string | null;
-  deletion_reason: string | null;
+  owner: Owner | null;
+  submission: { id: number; status: SubmissionStatus; current_revision: number } | null;
+};
+
+/** The single-record view adds what a reviewer reads and what an edit form needs. */
+export type RecordDetail = ResearchRecord & {
+  facts: { label: string; value: string | null; href: string | null }[];
+  detail: Record<string, unknown>;
+  may: { edit: boolean; delete: boolean };
+  attributed_faculty: string | null;
 };
 
 export type Submission = {
@@ -68,20 +68,9 @@ export type Submission = {
   first_submitted_at: string | null;
   decided_at: string | null;
   claimed_at: string | null;
-  faculty_id_at_submission: number | null;
   approver_unknown: boolean;
-  record?: {
-    id: number;
-    type: string | null;
-    display_title: string;
-    effective_date: string | null;
-    effective_date_precision: DatePrecision;
-    needs_date_backfill: boolean;
-    attributed_faculty_id: number | null;
-    owner: { id: number; full_name: string; staff_no: string } | null;
-  };
+  record?: Omit<ResearchRecord, "submission">;
   reviews?: Review[];
-  revisions?: { revision_no: number; submitted_at: string | null }[];
 };
 
 export type Transition = {
@@ -92,9 +81,52 @@ export type Transition = {
   label: string;
 };
 
+export type WorkPreview = {
+  id: number;
+  title: string;
+  type: string | null;
+  author: string | null;
+  status: SubmissionStatus;
+  submitted_at: string | null;
+  remarks: string | null;
+};
+
+type Preview = { total: number; items: WorkPreview[] };
+
+export type HomeData = {
+  mine: {
+    revisions: Preview;
+    drafts: Preview;
+    by_status: Partial<Record<SubmissionStatus, number>>;
+    undated: number;
+  } | null;
+  validation: { appointed: boolean; waiting: Preview } | null;
+  oversight: {
+    units_without_tdpp: { id: number; code: string; name: string; people: number }[];
+    undated: number;
+    waiting: number;
+    waiting_since: string | null;
+  } | null;
+};
+
+export type KpiAssignment = {
+  id: number;
+  deadline: string | null;
+  status: "OPEN" | "MET" | "MET_LATE" | "MISSED" | "CANCELLED";
+  target: {
+    id: number;
+    target_value: string;
+    description: string | null;
+    measure: { code: string; label: string; unit: string | null };
+    period: { code: string; label: string };
+  };
+  progress: { achieved_value: string }[];
+};
+
+export type KpiPeriod = { id: number; code: string; label: string; is_locked: boolean };
+
 export type AnalyticsOverview = {
   scope: "INSTITUTION" | "FACULTY" | "STAFF";
-  period: string | null;
   totals: {
     records: number;
     publications: number;
@@ -109,10 +141,7 @@ export type AnalyticsOverview = {
   data_quality: { records_missing_effective_date: number };
 };
 
-export type TrendPoint = { year: number; total: number };
-
 export type Benchmark = {
-  faculty_id: number;
   your_value: number;
   institution_median?: number;
   cohort_size?: number;
@@ -120,15 +149,11 @@ export type Benchmark = {
   reason?: string;
 };
 
-export type CoverageGap = { faculty_id: number; code: string; name: string };
-
 export type Notification = {
   id: string;
   type: string;
-  data: Record<string, unknown>;
+  data: Record<string, string | number | boolean | null>;
   action_url: string | null;
   read_at: string | null;
   created_at: string;
 };
-
-export type Envelope<T> = { data: T; meta?: Record<string, unknown> };

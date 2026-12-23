@@ -1,135 +1,247 @@
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../features/auth/AuthContext";
 import { api } from "../lib/api";
-import { Button, cn } from "./ui";
-import type { Envelope, Notification, Role } from "../types/api";
+import { cn } from "../lib/cn";
+import type { Notification, Paged, Role } from "../types/api";
+import { Button } from "./Button";
 
 type NavItem = { to: string; label: string; roles: Role[]; requiresAppointment?: boolean };
 
 /**
- * Navigation is a convenience, not a control. Hiding a link keeps the UI
+ * Navigation is a convenience, not a control. Hiding a link keeps the interface
  * honest about what a role can do; the API refuses the request regardless.
- * ARAMS 1.0 treated navigation *as* the control, which is why typing a URL
- * was enough to reach the admin dashboard.
  */
 const NAV: NavItem[] = [
-  { to: "/", label: "Dashboard", roles: ["Lecturer", "TDPP", "Admin"] },
-  { to: "/research", label: "My Research", roles: ["Lecturer", "TDPP", "Admin"] },
-  { to: "/profile", label: "My Profile", roles: ["Lecturer", "TDPP", "Admin"] },
-  { to: "/validation", label: "Validation Queue", roles: ["TDPP"], requiresAppointment: true },
+  { to: "/", label: "Home", roles: ["Lecturer", "TDPP", "Admin"] },
+  { to: "/validation", label: "Validation", roles: ["TDPP"], requiresAppointment: true },
+  { to: "/research", label: "Research", roles: ["Lecturer", "TDPP", "Admin"] },
   { to: "/kpi", label: "KPI", roles: ["Lecturer", "TDPP"] },
   { to: "/analytics", label: "Analytics", roles: ["Lecturer", "TDPP", "Admin"] },
   { to: "/reports", label: "Reports", roles: ["Lecturer", "TDPP", "Admin"] },
-  { to: "/audit", label: "Activity Log", roles: ["Lecturer", "TDPP", "Admin"] },
   { to: "/admin", label: "Administration", roles: ["Admin"] },
+];
+
+const ACCOUNT = [
+  { to: "/profile", label: "My profile" },
+  { to: "/activity", label: "Activity log" },
 ];
 
 export function AppLayout() {
   const { user, logout, can } = useAuth();
-  const navigate = useNavigate();
+  const { pathname, state } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const firstPath = useRef(pathname);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [lastPath, setLastPath] = useState(pathname);
+
+  if (pathname !== lastPath) {
+    setLastPath(pathname);
+    setMenuOpen(false);
+  }
+
+  // A new page starts at its top, and a screen reader starts reading there.
+  useEffect(() => {
+    if (pathname === firstPath.current) return;
+    firstPath.current = "";
+    main.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0 });
+  }, [pathname]);
 
   const { data: notifications } = useQuery({
     queryKey: ["notifications", "unread"],
     queryFn: () =>
-      api.get<Envelope<Notification[]> & { meta?: { unread: number } }>("/notifications", {
-        unread_only: true,
-        limit: 5,
-      }),
+      api.get<Paged<Notification, { unread: number }>>("/notifications", { unread_only: true, per_page: 1 }),
     refetchInterval: 60_000,
   });
 
-  const unread = (notifications?.meta?.unread as number) ?? 0;
+  const unread = notifications?.meta.unread ?? 0;
+  const items = NAV.filter(
+    (item) => user && item.roles.includes(user.role) && (!item.requiresAppointment || can.validate),
+  );
+  const flash = (state as { flash?: string } | null)?.flash;
 
-  const items = NAV.filter((item) => {
-    if (!user || !item.roles.includes(user.role)) return false;
-    if (item.requiresAppointment && !can.validate) return false;
-    return true;
-  });
+  const notificationsLink = (
+    <NavLink to="/notifications" className="inline-flex min-h-11 items-center gap-2 rounded-ctl px-2 font-semibold text-brand hover:bg-mist">
+      Notifications
+      {unread > 0 && (
+        <span className="rounded-ctl bg-alert px-1.5 text-[0.9375rem] tabular-nums text-white">
+          {unread}
+          <span className="sr-only"> unread</span>
+        </span>
+      )}
+    </NavLink>
+  );
 
   return (
-    <div className="grid min-h-screen grid-cols-[220px_1fr] max-md:grid-cols-1">
-      <aside className="flex flex-col border-r border-[--color-rule] bg-[--color-surface] max-md:border-b max-md:border-r-0">
-        <div className="border-b border-[--color-rule] px-4 py-3.5">
-          <div className="font-serif text-lg font-semibold leading-none tracking-tight">ARAMS</div>
-          <div className="mt-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[--color-ink-3]">
-            UTHM
+    <div className="flex min-h-dvh flex-col">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-ctl bg-white px-4 py-3 font-semibold text-brand focus:not-sr-only focus:absolute focus:left-4 focus:top-4"
+      >
+        Skip to content
+      </a>
+
+      <header className="no-print">
+        <div className="shell flex items-center gap-4 py-3">
+          <Link to="/" className="flex items-center gap-3 rounded-ctl">
+            <img src="/uthm-crest.webp" alt="" width="215" height="256" className="h-11 w-auto" />
+            <span className="font-serif text-2xl font-semibold leading-none">ARAMS</span>
+          </Link>
+
+          <div className="ml-auto hidden items-center gap-3 lg:flex">
+            {notificationsLink}
+            <AccountMenu onSignOut={logout} />
           </div>
+
+          <Button
+            className="ml-auto lg:hidden"
+            aria-expanded={menuOpen}
+            aria-controls="mobile-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? "Close menu" : unread > 0 ? `Menu (${unread} unread)` : "Menu"}
+          </Button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-0.5 p-2">
-          {items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === "/"}
-              className={({ isActive }) =>
-                cn(
-                  "rounded-sm px-2.5 py-1.5 text-[13px] transition-colors",
-                  isActive
-                    ? "bg-[--color-accent-soft] font-medium text-[--color-accent]"
-                    : "text-[--color-ink-2] hover:bg-[--color-surface-2]",
-                )
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
+        <nav aria-label="Main" className="hidden bg-brand lg:block">
+          <ul className="shell flex gap-1 pt-1.5">
+            {items.map((item) => (
+              <li key={item.to}>
+                {/* The open tab is the page's own white, so it joins the page. */}
+                <NavLink
+                  to={item.to}
+                  end={item.to === "/"}
+                  className={({ isActive }) =>
+                    cn(
+                      "block rounded-t-ctl px-4 py-2.5 font-semibold focus-visible:-outline-offset-4",
+                      isActive
+                        ? "bg-white text-brand"
+                        : "text-white hover:bg-brand-deep focus-visible:outline-white",
+                    )
+                  }
+                >
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
         </nav>
 
-        <div className="border-t border-[--color-rule] p-3">
-          <div className="truncate text-[12px] font-medium">
-            {user?.staff?.full_name ?? user?.email}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5">
-            <span className="font-mono text-[9px] uppercase tracking-wider text-[--color-ink-3]">
-              {user?.role}
-            </span>
-            {user?.faculty && (
-              <span className="font-mono text-[9px] uppercase tracking-wider text-[--color-ink-3]">
-                · {user.faculty.code}
-              </span>
-            )}
-          </div>
-          {/* A TDPP with no current appointment cannot validate — say so. */}
-          {user?.role === "TDPP" && !can.validate && (
-            <p className="mt-1.5 text-[10px] leading-snug text-[--color-warn]">
-              No active appointment, so you cannot validate submissions yet.
-            </p>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-2 w-full"
-            onClick={async () => {
-              await logout();
-              navigate("/login", { replace: true });
-            }}
+        {menuOpen && (
+          <div
+            id="mobile-menu"
+            className="border-t border-rule bg-mist lg:hidden"
+            onKeyDown={(event) => event.key === "Escape" && setMenuOpen(false)}
           >
+            <nav aria-label="Main menu" className="shell py-3">
+              <ul>
+                {[...items, ...ACCOUNT].map((item) => (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.to === "/"}
+                      className={({ isActive }) =>
+                        cn(
+                          "flex min-h-12 items-center rounded-ctl px-3 text-lg font-semibold",
+                          isActive ? "bg-brand text-white" : "text-brand",
+                        )
+                      }
+                    >
+                      {item.label}
+                    </NavLink>
+                  </li>
+                ))}
+                <li className="px-1">{notificationsLink}</li>
+              </ul>
+            </nav>
+            <div className="shell flex items-center justify-between gap-4 border-t border-rule py-4">
+              <Identity />
+              <Button onClick={logout}>Sign out</Button>
+            </div>
+          </div>
+        )}
+        <div className="border-b border-rule lg:hidden" />
+      </header>
+
+      {user?.role === "TDPP" && !can.validate && (
+        <p className="shell mt-6">
+          <span className="block rounded-ctl bg-alert-soft px-4 py-3">
+            You have no active appointment, so you cannot validate submissions. An administrator can record one.
+          </span>
+        </p>
+      )}
+
+      <div role="status">
+        {flash && (
+          <p className="shell mt-6">
+            <span className="block rounded-ctl bg-brand-soft px-4 py-3 font-semibold text-brand-deep">{flash}</span>
+          </p>
+        )}
+      </div>
+
+      <main id="main" ref={main} tabIndex={-1} className="flex-1 focus:outline-none">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+function Identity() {
+  const { user } = useAuth();
+
+  return (
+    <div className="min-w-0">
+      <p className="truncate font-semibold">{user?.staff?.full_name ?? user?.email}</p>
+      <p className="text-ink-3">{[user?.role, user?.faculty?.code].filter(Boolean).join(", ")}</p>
+    </div>
+  );
+}
+
+function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+
+  return (
+    <div
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+      onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
+    >
+      <Button ref={button} aria-expanded={open} className="max-w-72" onClick={() => setOpen((is) => !is)}>
+        <span className="truncate">{user?.staff?.full_name ?? user?.email ?? "Account"}</span>
+      </Button>
+
+      {open && (
+        <div className="absolute right-0 top-full z-20 mt-2 w-64 rounded-ctl border border-rule bg-white p-2 shadow-lg">
+          <div className="border-b border-rule px-3 pb-3 pt-1">
+            <Identity />
+          </div>
+          <ul className="py-2">
+            {ACCOUNT.map((item) => (
+              <li key={item.to}>
+                <Link
+                  to={item.to}
+                  onClick={() => setOpen(false)}
+                  className="flex min-h-11 items-center rounded-ctl px-3 font-semibold text-brand hover:bg-mist"
+                >
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <Button className="w-full" onClick={onSignOut}>
             Sign out
           </Button>
         </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-col">
-        <header className="flex items-center justify-end gap-3 border-b border-[--color-rule] bg-[--color-surface] px-5 py-2">
-          <NavLink
-            to="/notifications"
-            className="flex items-center gap-1.5 text-[12px] text-[--color-ink-2] hover:text-[--color-accent]"
-          >
-            Notifications
-            {unread > 0 && (
-              <span className="tabular rounded-full bg-[--color-crit] px-1.5 py-0.5 font-mono text-[9px] text-white">
-                {unread}
-              </span>
-            )}
-          </NavLink>
-        </header>
-
-        <main className="min-w-0 flex-1 p-5">
-          <Outlet />
-        </main>
-      </div>
+      )}
     </div>
   );
 }
