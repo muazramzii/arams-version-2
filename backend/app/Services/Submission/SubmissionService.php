@@ -53,7 +53,7 @@ class SubmissionService
      *
      * Refuses when the submitter's faculty has no serving TDPP. Under D1 there
      * is no Admin fallback, so accepting the record would park it in a queue
-     * nobody can act on — FKAAS currently has 77 lecturers and no appointment.
+     * nobody can act on — FAST currently has 77 lecturers and no appointment.
      */
     public function submit(Submission $submission, User $actor): Submission
     {

@@ -141,7 +141,7 @@ class LegacyMigrator
 
             $name = $lecturer->full_name ?? $tdpp->full_name ?? $admin->name ?? $legacyUser->email;
 
-            // The 77 FKAAS shell accounts arrive archived: present so their
+            // The 77 FAST shell accounts arrive archived: present so their
             // research keeps an owner, excluded from per-capita denominators
             // until a real person activates them.
             $isArchived = ! $legacyUser->is_active && $lecturer !== null;
@@ -216,7 +216,7 @@ class LegacyMigrator
 
     private function migrateAffiliations(): void
     {
-        $faculties = DB::table('faculties')->pluck('id', 'code');
+        $faculties = DB::table('faculties')->pluck('id', 'legacy_code');
         $legacyFaculties = $this->legacy('tbl_faculty')->pluck('faculty_code', 'faculty_id');
 
         $resolve = fn ($legacyFacultyId) => $faculties[$legacyFaculties[$legacyFacultyId] ?? ''] ?? null;
@@ -310,7 +310,7 @@ class LegacyMigrator
 
     private function migrateAppointments(): void
     {
-        $faculties = DB::table('faculties')->pluck('id', 'code');
+        $faculties = DB::table('faculties')->pluck('id', 'legacy_code');
         $legacyFaculties = $this->legacy('tbl_faculty')->pluck('faculty_code', 'faculty_id');
 
         foreach ($this->legacy('tbl_tdpp')->get() as $tdpp) {
@@ -411,7 +411,7 @@ class LegacyMigrator
     private function migrateResearchRecords(): void
     {
         $types = DB::table('research_types')->pluck('id', 'code');
-        $faculties = DB::table('faculties')->pluck('id', 'code');
+        $faculties = DB::table('faculties')->pluck('id', 'legacy_code');
         $legacyFaculties = $this->legacy('tbl_faculty')->pluck('faculty_code', 'faculty_id');
 
         $parents = $this->legacy('tbl_research_data')->orderBy('data_id')->get()->keyBy('data_id');
@@ -804,7 +804,7 @@ class LegacyMigrator
     private function migrateAwards(): void
     {
         $types = DB::table('research_types')->pluck('id', 'code');
-        $faculties = DB::table('faculties')->pluck('id', 'code');
+        $faculties = DB::table('faculties')->pluck('id', 'legacy_code');
         $legacyFaculties = $this->legacy('tbl_faculty')->pluck('faculty_code', 'faculty_id');
         $lecturerFaculty = $this->legacy('tbl_lecturer')->pluck('faculty_id', 'lecturer_id');
 
@@ -891,7 +891,7 @@ class LegacyMigrator
     {
         $periods  = DB::table('kpi_periods')->pluck('id', 'code');
         $measures = DB::table('kpi_measures')->pluck('id', 'code');
-        $faculties = DB::table('faculties')->pluck('id', 'code');
+        $faculties = DB::table('faculties')->pluck('id', 'legacy_code');
         $legacyFaculties = $this->legacy('tbl_faculty')->pluck('faculty_code', 'faculty_id');
 
         $metricMap = [

@@ -13,25 +13,28 @@ class OrganisationSeeder extends Seeder
 {
     public function run(): void
     {
+        // [code, name, ARAMS 1.0 code where it differed]
         $faculties = [
             ['FSKTM', 'Faculty of Computer Science and Information Technology'],
             ['FKEE',  'Faculty of Electrical and Electronic Engineering'],
             ['FKMP',  'Faculty of Mechanical and Manufacturing Engineering'],
-            ['FKAAS', 'Faculty of Applied Sciences and Technology'],
-            ['FKTN',  'Faculty of Engineering Technology'],
+            ['FAST',  'Faculty of Applied Sciences and Technology', 'FKAAS'],
+            ['FTK',   'Faculty of Engineering Technology', 'FKTN'],
             ['FKAAB', 'Faculty of Civil Engineering and Built Environment'],
             ['FPTP',  'Faculty of Technology Management and Business'],
             ['FPTV',  'Faculty of Technical and Vocational Education'],
             ['JBS',   'Johor Business School'],
             ['CLS',   'Centre For Language Studies'],
-            ['CDS',   'Centre For Diploma Studies'],
+            ['PPD',   'Centre For Diploma Studies', 'CDS'],
             ['CGSC',  'Centre for General Studies and Co-Curricular'],
         ];
 
         $rows = [];
-        foreach ($faculties as $i => [$code, $name]) {
+        foreach ($faculties as $i => $faculty) {
+            [$code, $name] = $faculty;
             $rows[] = [
                 'code'       => $code,
+                'legacy_code' => $faculty[2] ?? $code,
                 'name'       => $name,
                 'is_active'  => true,
                 'sort_order' => $i,
@@ -45,7 +48,7 @@ class OrganisationSeeder extends Seeder
         $fgCategory = DB::table('research_group_categories')->where('code', 'FG')->value('id');
         $corCategory = DB::table('research_group_categories')->where('code', 'COR')->value('id');
 
-        // All 13 belong to FKAAS in the 1.0 data.
+        // All 13 belong to FAST (FKAAS in the 1.0 data).
         $groups = [
             ['CERCOM',      'Center of Research for Computational Mathematics (CERCOM)', $corCategory],
             ['COR-SUNR',    'Centre of Research Sustainable Uses of Natural Resources (COR-SUNR)', $corCategory],
@@ -65,7 +68,7 @@ class OrganisationSeeder extends Seeder
         $groupRows = [];
         foreach ($groups as [$code, $name, $categoryId]) {
             $groupRows[] = [
-                'faculty_id'                 => $facultyIds['FKAAS'],
+                'faculty_id'                 => $facultyIds['FAST'],
                 'research_group_category_id' => $categoryId,
                 'code'                       => $code,
                 'name'                       => $name,
