@@ -54,26 +54,24 @@ async function renderLayout(user: AuthUser | null) {
   );
 
   // The session is restored asynchronously; wait for the first link to appear.
-  if (user) await screen.findByRole("link", { name: "Dashboard" });
-}
-
-function navLabels(): string[] {
-  return within(screen.getByRole("navigation"))
-    .queryAllByRole("link")
-    .map((link) => link.textContent ?? "");
+  if (user) await screen.findByRole("link", { name: "Home" });
 }
 
 /**
- * Asserts the exact set of sidebar links, ignoring order. Exact rather than
- * "contains": adding a navigation item for any role must fail here until its
- * visibility has been decided on purpose.
+ * Asserts the exact set of tabs, ignoring order. Exact rather than "contains":
+ * adding a navigation item for any role must fail here until its visibility
+ * has been decided on purpose.
  */
 function expectNav(expected: string[]) {
-  expect([...navLabels()].sort()).toEqual([...expected].sort());
+  const labels = within(screen.getByRole("navigation", { name: "Main" }))
+    .queryAllByRole("link")
+    .map((link) => link.textContent ?? "");
+
+  expect(labels.sort()).toEqual([...expected].sort());
 }
 
-const PERSONAL = ["Dashboard", "My Research", "My Profile"];
-const INSTITUTIONAL_VIEWS = ["Analytics", "Reports", "Activity Log"];
+const EVERYONE = ["Home", "Research", "Analytics", "Reports"];
+const NO_APPOINTMENT = /no active appointment/i;
 
 describe("AppLayout navigation by role", () => {
   beforeEach(() => {
@@ -81,30 +79,31 @@ describe("AppLayout navigation by role", () => {
     vi.mocked(api.get).mockReset();
   });
 
-  it("shows a Lecturer their own work, KPI and the shared views, but no validation or administration", async () => {
+  it("shows a Lecturer the shared views and KPI, but no validation or administration", async () => {
     await renderLayout(makeUser("Lecturer"));
 
-    expectNav([...PERSONAL, "KPI", ...INSTITUTIONAL_VIEWS]);
+    expectNav([...EVERYONE, "KPI"]);
+    expect(screen.queryByText(NO_APPOINTMENT)).not.toBeInTheDocument();
   });
 
-  it("shows a TDPP with a current appointment the validation queue as well, but not administration", async () => {
+  it("shows a TDPP with a current appointment validation as well, but not administration", async () => {
     await renderLayout(makeUser("TDPP", [1]));
 
-    expectNav([...PERSONAL, "Validation Queue", "KPI", ...INSTITUTIONAL_VIEWS]);
-    expect(screen.queryByText(/No active appointment/)).not.toBeInTheDocument();
+    expectNav([...EVERYONE, "Validation", "KPI"]);
+    expect(screen.queryByText(NO_APPOINTMENT)).not.toBeInTheDocument();
   });
 
-  it("hides the validation queue from a TDPP with no appointment, and tells them why (D1)", async () => {
+  it("hides validation from a TDPP with no appointment, and tells them why (D1)", async () => {
     await renderLayout(makeUser("TDPP", []));
 
-    expectNav([...PERSONAL, "KPI", ...INSTITUTIONAL_VIEWS]);
-    expect(screen.getByText(/No active appointment/)).toBeInTheDocument();
+    expectNav([...EVERYONE, "KPI"]);
+    expect(screen.getByText(NO_APPOINTMENT)).toBeInTheDocument();
   });
 
-  it("shows an Admin administration but never the validation queue (D1) or KPI", async () => {
+  it("shows an Admin administration but never validation (D1) or KPI", async () => {
     await renderLayout(makeUser("Admin"));
 
-    expectNav([...PERSONAL, ...INSTITUTIONAL_VIEWS, "Administration"]);
+    expectNav([...EVERYONE, "Administration"]);
   });
 
   it("shows no navigation at all when nobody is signed in", async () => {
