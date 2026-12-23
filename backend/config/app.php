@@ -67,6 +67,9 @@ return [
 
     'timezone' => 'UTC',
 
+    // Timestamps stay in UTC; calendar dates (deadlines, "today") use this.
+    'local_timezone' => env('APP_LOCAL_TIMEZONE', 'Asia/Kuala_Lumpur'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

@@ -9,6 +9,8 @@ use App\Models\KpiContribution;
 use App\Models\KpiProgress;
 use App\Models\KpiTarget;
 use App\Models\ResearchRecord;
+use App\Support\LocalDate;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -147,7 +149,8 @@ class KpiProgressCalculator
      * D4 means. Assigning "3 papers in 2026" halfway through 2026 has to count
      * the two already published.
      *
-     * Idempotent: contributions are keyed on (target, assignment, record).
+     * Idempotent: the target's contributions are replaced as a set, which also
+     * drops credit for records its criteria no longer match.
      */
     public function backfillTarget(KpiTarget $target): void
     {
@@ -176,15 +179,13 @@ class KpiProgressCalculator
                 $target->scope_type->value === 'FACULTY',
                 fn ($q) => $q->where('research_records.attributed_faculty_id', $target->scope_id),
             )
-            ->with(['researchType', 'publication.indexings.indexing'])
+            ->with(['researchType', ...$this->relationsNeededBy($target)])
             ->get();
 
         $credited = DB::transaction(function () use ($target, $records) {
             $matching = $records->filter(fn (ResearchRecord $r) => $this->criteria->matches($target, $r));
 
-            foreach ($matching as $record) {
-                $this->credit($target, $record);
-            }
+            $this->replaceContributions($target, $matching);
 
             $this->recomputeTarget($target);
 
@@ -197,6 +198,53 @@ class KpiProgressCalculator
             'considered'  => $records->count(),
             'credited'    => $credited,
         ]);
+    }
+
+    /** Only what the criteria and the measure will read. */
+    private function relationsNeededBy(KpiTarget $target): array
+    {
+        $paths     = $target->criteria->pluck('field_path');
+        $needsRow  = $target->measure->value_column !== null
+            || $paths->contains(fn (string $path) => $path !== 'indexings' && ! str_starts_with($path, 'record.'));
+
+        $relation = match ($target->measure->researchType?->code) {
+            'PUBLICATION'     => 'publication',
+            'GRANT'           => 'grant',
+            'IP_RECORD'       => 'ipRecord',
+            'RESEARCH_INCOME' => 'researchIncome',
+            'AWARD'           => 'award',
+            default           => null,
+        };
+
+        return array_values(array_filter([
+            $needsRow ? $relation : null,
+            $paths->contains('indexings') ? 'publication.indexings.indexing' : null,
+        ]));
+    }
+
+    /** @param Collection<int, ResearchRecord> $records */
+    private function replaceContributions(KpiTarget $target, Collection $records): void
+    {
+        $assignments = $target->scope_type->value === 'STAFF'
+            ? $target->assignments->pluck('id', 'staff_profile_id')
+            : collect();
+
+        KpiContribution::where('kpi_target_id', $target->id)
+            ->whereNotNull('research_record_id')
+            ->delete();
+
+        $records
+            ->map(fn (ResearchRecord $record) => [
+                'kpi_target_id'      => $target->id,
+                'kpi_assignment_id'  => $assignments[$record->owner_staff_profile_id] ?? null,
+                'research_record_id' => $record->id,
+                'contributed_value'  => $this->contributedValue($target, $record),
+                'counted_on'         => $record->effective_date->toDateString(),
+                'created_at'         => now(),
+                'updated_at'         => now(),
+            ])
+            ->chunk(500)
+            ->each(fn (Collection $rows) => KpiContribution::insert($rows->values()->all()));
     }
 
     /** Recompute a target's progress from its contributions. */
@@ -238,26 +286,28 @@ class KpiProgressCalculator
 
     /**
      * Assignment status is derived too, so it reverts if credit is withdrawn.
-     * 'Met late' is judged against the deadline, not against approval date.
+     *
+     * Late means the target was first reached after the deadline. That moment is
+     * kept in closed_at: judging by today's date instead would turn every
+     * target met on time into 'met late' the first time it was recalculated
+     * after its deadline.
      */
     private function settleAssignment(KpiAssignment $assignment, float $achieved, float $targetValue): void
     {
         if ($achieved < $targetValue) {
-            $overdue = $assignment->deadline && $assignment->deadline->isPast();
-
             $assignment->update([
-                'status'    => $overdue ? 'MISSED' : 'OPEN',
+                'status'    => LocalDate::hasPassed($assignment->deadline) ? 'MISSED' : 'OPEN',
                 'closed_at' => null,
             ]);
 
             return;
         }
 
-        $late = $assignment->deadline && $assignment->deadline->isPast();
+        $metAt = $assignment->closed_at ?? now();
 
         $assignment->update([
-            'status'    => $late ? 'MET_LATE' : 'MET',
-            'closed_at' => $assignment->closed_at ?? now(),
+            'status'    => LocalDate::hasPassed($assignment->deadline, $metAt) ? 'MET_LATE' : 'MET',
+            'closed_at' => $metAt,
         ]);
     }
 }
