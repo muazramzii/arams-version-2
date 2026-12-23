@@ -2,6 +2,7 @@
 
 namespace App\Services\Analytics;
 
+use App\Models\StaffProfile;
 use App\Models\User;
 
 /**
@@ -63,5 +64,13 @@ class AnalyticsScope
     public function canSeeFaculty(int $facultyId): bool
     {
         return $this->isInstitution() || in_array($facultyId, $this->facultyIds, true);
+    }
+
+    /** May this scope look at one named person? */
+    public function canSeeStaff(StaffProfile $staff): bool
+    {
+        return $this->isInstitution()
+            || $staff->id === $this->staffProfileId
+            || in_array($staff->currentFacultyId(), $this->facultyIds, true);
     }
 }
