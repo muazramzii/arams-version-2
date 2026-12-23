@@ -33,7 +33,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    environment:
+    environment: &app-environment
       APP_NAME: ARAMS
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: "false"
@@ -64,6 +64,20 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
+
+  # Runs the daily jobs in routes/console.php: KPI reminders and clean-up.
+  scheduler:
+    image: arams-api
+    restart: unless-stopped
+    command: ["php", "artisan", "schedule:work"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *app-environment
+    volumes:
+      - api-storage:/var/www/html/storage/app
 
   # Throwaway database for the test suite, held in memory:
   #   docker compose --profile test up -d db-test
