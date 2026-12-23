@@ -53,3 +53,12 @@ Elsewhere, add one cron entry: `* * * * * cd /path/to/backend && php artisan sch
 - Security headers (HSTS, CSP) belong on the web server in front of the app.
 - Credentials used by ARAMS 1.0 mail still need rotating by their owner: see
   `docs/security/mail-credential-rotation.md`.
+- Reports are CSV files. PDF and Excel are not built.
+- Three tables exist but nothing reads them: `analytics_faculty_period`,
+  `analytics_staff_period` and `benchmark_cohorts`. They are kept on purpose.
+  The first two are for stored totals, worth filling only if live analytics
+  become too slow (the slowest report takes under a second on 21,000 records).
+  The third is for setting the D5 cohort size for each benchmark.
+- Backups, monitoring and restoring from a backup are not set up. They depend on
+  where UTHM hosts the system.
+- Uploaded photos are not re-encoded, for the reason given in the README.
