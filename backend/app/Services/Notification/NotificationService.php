@@ -76,23 +76,35 @@ class NotificationService
      */
     public function noValidator(int $facultyId, string $facultyCode): void
     {
+        // One open alert per faculty is enough; every refused submission would
+        // otherwise add another.
+        $alreadyOpen = DB::table('notifications')
+            ->where('type', self::NO_VALIDATOR)
+            ->where('data->faculty_id', $facultyId)
+            ->whereNull('read_at')
+            ->exists();
+
+        if ($alreadyOpen) {
+            return;
+        }
+
         $admins = User::query()->where('role', 'Admin')->where('is_active', true)->pluck('id');
 
         $this->send($admins, self::NO_VALIDATOR, [
             'faculty_id'   => $facultyId,
             'faculty_code' => $facultyCode,
             'severity'     => 'warning',
-        ], '/admin/faculties');
+        ], '/admin');
     }
 
     public function kpiAssigned(int $recipientUserId, array $payload): void
     {
-        $this->send(collect([$recipientUserId]), self::KPI_ASSIGNED, $payload, '/kpi/assignments');
+        $this->send(collect([$recipientUserId]), self::KPI_ASSIGNED, $payload, '/kpi');
     }
 
     public function kpiMilestone(int $recipientUserId, array $payload): void
     {
-        $this->send(collect([$recipientUserId]), self::KPI_MILESTONE, $payload, '/kpi/assignments');
+        $this->send(collect([$recipientUserId]), self::KPI_MILESTONE, $payload, '/kpi');
     }
 
     /**
