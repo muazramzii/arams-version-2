@@ -41,7 +41,7 @@ class HomeController extends Controller
 
         return [
             'revisions' => $this->preview((clone $mine)->where('status', 'REVISION_REQUESTED')
-                ->with(['reviews' => fn ($q) => $q->latest('id')])->oldest('decided_at')),
+                ->with(['reviews' => fn ($q) => $q->reorder()->latest('id')])->oldest('decided_at')),
             'drafts'    => $this->preview((clone $mine)->where('status', 'DRAFT')->latest('updated_at')),
             'by_status' => (clone $mine)->toBase()->groupBy('status')
                 ->selectRaw('status, COUNT(*) AS total')->pluck('total', 'status'),
