@@ -13,6 +13,12 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private const FAILURE_WINDOW_MINUTES = 15;
+
+    private const MAX_FAILURES_PER_ACCOUNT = 5;
+
+    private const MAX_FAILURES_PER_ADDRESS = 50;
+
     public function __construct(private readonly AuditLogger $audit) {}
 
     /**
@@ -30,7 +36,7 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $this->throttleByIp($request);
+        $this->refuseIfTooManyFailures($request, $credentials['email']);
 
         $user = User::where('email', $credentials['email'])->first();
 
@@ -52,7 +58,12 @@ class AuthController extends Controller
             ]);
         }
 
-        DB::table('login_attempts')->where('ip_address', $request->ip())->delete();
+        // Only this account's failures. Clearing the whole address would let
+        // anyone with an account reset the count while guessing at others.
+        DB::table('login_attempts')
+            ->where('ip_address', $request->ip())
+            ->where('email', $credentials['email'])
+            ->delete();
 
         $user->forceFill(['last_login_at' => now()])->save();
         $token = $user->createToken('arams-api')->plainTextToken;
@@ -140,15 +151,21 @@ class AuthController extends Controller
         ];
     }
 
-    /** Carried over from 1.0: 5 failures per IP in 15 minutes. */
-    private function throttleByIp(Request $request): void
+    /**
+     * A campus shares a handful of public addresses, so the address alone is a
+     * poor key: 1.0 allowed 5 failures per address, and five typos anywhere on
+     * campus locked everyone out for 15 minutes. The tight limit is per account
+     * from one address; the loose one stops a single address trying one
+     * password against many accounts.
+     */
+    private function refuseIfTooManyFailures(Request $request, string $email): void
     {
-        $recent = DB::table('login_attempts')
+        $recent = fn () => DB::table('login_attempts')
             ->where('ip_address', $request->ip())
-            ->where('attempted_at', '>', now()->subMinutes(15))
-            ->count();
+            ->where('attempted_at', '>', now()->subMinutes(self::FAILURE_WINDOW_MINUTES));
 
-        if ($recent >= 5) {
+        if ($recent()->where('email', $email)->count() >= self::MAX_FAILURES_PER_ACCOUNT
+            || $recent()->count() >= self::MAX_FAILURES_PER_ADDRESS) {
             throw ValidationException::withMessages([
                 'email' => ['Too many failed attempts. Try again in about 15 minutes.'],
             ]);
