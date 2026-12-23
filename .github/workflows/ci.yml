@@ -284,3 +284,50 @@ jobs:
             echo "::error::Schema after rollback and re-migration differs from the first build"
             exit 1
           fi
+
+  docker:
+    name: Docker stack
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Built one by one so each image reuses its own layer cache.
+      - name: Build the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          tags: arams-api
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Build the web image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          load: true
+          tags: arams-web
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      # From nothing: create the database, migrate, seed, serve.
+      - name: Start the stack
+        run: docker compose up -d --no-build --wait --wait-timeout 180
+
+      - name: Check it from the outside
+        run: bash scripts/smoke-test.sh
+
+      - name: Restart the API and check again
+        run: |
+          docker compose restart api
+          docker compose up -d --no-build --wait --wait-timeout 120
+          bash scripts/smoke-test.sh
+
+      - name: Show the logs if anything failed
+        if: failure()
+        run: docker compose logs --no-color --tail 200
