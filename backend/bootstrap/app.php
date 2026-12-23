@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureRole;
+use App\Http\Middleware\RequestContext;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -10,8 +11,10 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -25,6 +28,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => EnsureRole::class,
         ]);
+
+        // First, so everything after it is logged under the request's id.
+        $middleware->prepend(RequestContext::class);
 
         $middleware->throttleApi();
 
@@ -70,6 +76,11 @@ return Application::configure(basePath: dirname(__DIR__))
                  * HttpException extends RuntimeException, so checking the
                  * broader type first turns an authorization 403 into a 422.
                  */
+                // Laravel turns a missing model into this 404 before we see it, and
+                // its message names our classes and the id asked for.
+                $e instanceof NotFoundHttpException => [
+                    404, 'Not found', 'The requested resource does not exist.', null,
+                ],
                 $e instanceof HttpExceptionInterface => [
                     $e->getStatusCode(),
                     $e->getStatusCode() === 403 ? 'Forbidden' : 'Request failed',
@@ -117,6 +128,8 @@ return Application::configure(basePath: dirname(__DIR__))
                 'status' => $status,
                 'detail' => $detail,
                 'errors' => $errors,
+                // Only when we are at fault: something to quote when reporting it.
+                'request_id' => $status >= 500 ? Context::get('request_id') : null,
             ], fn ($v) => $v !== null), $status);
         });
     })->create();
