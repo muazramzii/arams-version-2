@@ -77,6 +77,12 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('reports', fn (Request $request) => Limit::perMinute(6)
             ->by($request->user()?->id ?: $request->ip()));
 
+        // Every login counts here, successful or not, so it must fit a whole
+        // campus behind one address. Guessing is limited separately, per
+        // account, in AuthController.
+        RateLimiter::for('login', fn (Request $request) => Limit::perMinute(60)
+            ->by($request->ip()));
+
         // Password reset is an unauthenticated, email-sending endpoint.
         RateLimiter::for('password-reset', fn (Request $request) => Limit::perMinute(3)
             ->by($request->ip()));
