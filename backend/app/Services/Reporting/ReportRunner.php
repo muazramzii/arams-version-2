@@ -9,6 +9,7 @@ use App\Models\ResearchRecord;
 use App\Models\User;
 use App\Services\Analytics\AnalyticsScope;
 use App\Services\Audit\AuditLogger;
+use App\Support\LocalDate;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -58,25 +59,31 @@ class ReportRunner
         ]);
 
         try {
-            [$headers, $rows] = $this->build($definition->code, $scope, $parameters);
+            $path = sprintf('reports/%d-%s-%s.csv', $run->id, $definition->code, LocalDate::now()->format('Ymd-His'));
+            $file = fopen('php://temp/maxmemory:4194304', 'r+');
 
-            $csv = $this->toCsv($headers, $rows, $definition, $parameters, $scope);
-            $path = sprintf('reports/%d-%s-%s.csv', $run->id, $definition->code, now()->format('Ymd-His'));
+            $rowCount = $this->writeCsv($file, $definition, $scope, $parameters);
 
-            Storage::disk('local')->put($path, $csv);
+            rewind($file);
+            $hash = hash_init('sha256');
+            hash_update_stream($hash, $file);
+
+            rewind($file);
+            Storage::disk('local')->writeStream($path, $file);
+            fclose($file);
 
             $run->update([
                 'status'       => 'READY',
-                'row_count'    => count($rows),
+                'row_count'    => $rowCount,
                 'file_path'    => $path,
-                'file_hash'    => hash('sha256', $csv),
+                'file_hash'    => hash_final($hash),
                 'generated_at' => now(),
                 'expires_at'   => now()->addDays(30),
             ]);
 
             $this->audit->log(AuditLogger::REPORT_GENERATED, $run, null, [
                 'definition' => $definition->code,
-                'rows'       => count($rows),
+                'rows'       => $rowCount,
                 'scope'      => $scope->level,
             ]);
         } catch (\Throwable $e) {
@@ -95,11 +102,10 @@ class ReportRunner
         return $run->fresh();
     }
 
-    /** @return array{0: array<string>, 1: array<int, array<int, mixed>>} */
-    private function build(string $code, AnalyticsScope $scope, array $parameters): array
+    /** The records a report covers, within the requester's scope. */
+    private function records(string $code, AnalyticsScope $scope, array $parameters): Builder
     {
         $query = ResearchRecord::query()
-            ->with(['owner', 'attributedFaculty', 'researchType'])
             ->when(
                 // Approved-only is the default; anything else is deliberate.
                 ! ($parameters['include_unvalidated'] ?? false),
@@ -137,61 +143,78 @@ class ReportRunner
             $query->where('research_records.effective_date_precision', 'UNKNOWN');
         }
 
-        $headers = ['#', 'Researcher', 'Staff No', 'Faculty', 'Type', 'Title',
-                    'Effective Date', 'Date Precision', 'Status'];
-
-        $rows = $query->orderBy('research_records.effective_date')->get()->values()
-            ->map(fn (ResearchRecord $r, int $i) => [
-                $i + 1,
-                $r->owner?->full_name,
-                $r->owner?->staff_no,
-                $r->attributedFaculty?->code,
-                $r->researchType?->label,
-                $r->display_title,
-                $r->effective_date?->toDateString() ?? '',
-                $r->effective_date_precision->value,
-                $r->submission?->status->value ?? 'NONE',
-            ])
-            ->all();
-
-        return [$headers, $rows];
+        return $query->orderBy('research_records.effective_date')->orderBy('research_records.id');
     }
 
     /**
      * Provenance is written into the file itself, so a printed report can be
      * traced back to the query that produced it.
+     *
+     * One joined query, written row by row. Loading every record as a model and
+     * looking up its submission separately took 34 seconds and 16,731 queries
+     * at UTHM's size — longer than a web request may run.
+     *
+     * @param  resource  $file
      */
-    private function toCsv(
-        array $headers,
-        array $rows,
-        ReportDefinition $definition,
-        array $parameters,
-        AnalyticsScope $scope,
-    ): string {
-        $handle = fopen('php://temp', 'r+');
+    private function writeCsv($file, ReportDefinition $definition, AnalyticsScope $scope, array $parameters): int
+    {
+        $query = $this->records($definition->code, $scope, $parameters);
+        $rowCount = (clone $query)->count();
 
-        fputcsv($handle, ['ARAMS 2.0 — ' . $definition->title]);
-        fputcsv($handle, ['Generated', now()->toDayDateTimeString() . ' (Asia/Kuala_Lumpur)']);
-        fputcsv($handle, ['Scope', $scope->level]);
-        fputcsv($handle, ['Rows', count($rows)]);
+        // Excel reads a file without this mark as Windows-1252 and garbles accents.
+        fwrite($file, "\xEF\xBB\xBF");
 
-        if ($parameters['include_unvalidated'] ?? false) {
-            fputcsv($handle, ['WARNING', 'Includes records that have NOT been validated.']);
-        } else {
-            fputcsv($handle, ['Data', 'Validated (approved) records only']);
-        }
+        fputcsv($file, ['ARAMS 2.0 — ' . $definition->title]);
+        fputcsv($file, ['Generated', LocalDate::now()->format('D, j M Y g:i A') . ' (Malaysia time)']);
+        fputcsv($file, ['Scope', $scope->level]);
+        fputcsv($file, ['Rows', $rowCount]);
+        fputcsv($file, ($parameters['include_unvalidated'] ?? false)
+            ? ['WARNING', 'Includes records that have NOT been validated.']
+            : ['Data', 'Validated (approved) records only']);
 
-        fputcsv($handle, []);
-        fputcsv($handle, $headers);
+        fputcsv($file, []);
+        fputcsv($file, ['#', 'Researcher', 'Staff No', 'Faculty', 'Type', 'Title',
+            'Effective Date', 'Date Precision', 'Status']);
+
+        $number = 0;
+
+        $rows = $query
+            ->leftJoin('staff_profiles', 'staff_profiles.id', '=', 'research_records.owner_staff_profile_id')
+            ->leftJoin('faculties', 'faculties.id', '=', 'research_records.attributed_faculty_id')
+            ->leftJoin('research_types', 'research_types.id', '=', 'research_records.research_type_id')
+            ->leftJoin('submissions', 'submissions.research_record_id', '=', 'research_records.id')
+            ->select([
+                'staff_profiles.full_name', 'staff_profiles.staff_no',
+                'faculties.code as faculty', 'research_types.label as type',
+                'research_records.display_title', 'research_records.effective_date',
+                'research_records.effective_date_precision', 'submissions.status',
+            ])
+            ->toBase()
+            ->cursor();
 
         foreach ($rows as $row) {
-            fputcsv($handle, $row);
+            fputcsv($file, array_map(self::asText(...), [
+                ++$number,
+                $row->full_name,
+                $row->staff_no,
+                $row->faculty,
+                $row->type,
+                $row->display_title,
+                $row->effective_date,
+                $row->effective_date_precision,
+                $row->status ?? 'NONE',
+            ]));
         }
 
-        rewind($handle);
-        $csv = stream_get_contents($handle);
-        fclose($handle);
+        return $rowCount;
+    }
 
-        return $csv;
+    /**
+     * Titles are typed by users. A spreadsheet runs any cell that starts with
+     * one of these as a formula, so such a cell is marked as text.
+     */
+    private static function asText(mixed $value): mixed
+    {
+        return is_string($value) && preg_match('/^[=+\-@\t\r]/', $value) ? "'" . $value : $value;
     }
 }
