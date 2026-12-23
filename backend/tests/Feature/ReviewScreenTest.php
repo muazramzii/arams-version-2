@@ -115,6 +115,39 @@ class ReviewScreenTest extends TestCase
     }
 
     #[Test]
+    public function home_quotes_the_latest_remarks_not_the_first(): void
+    {
+        $id = $this->newRecord('AWARD', ['title' => 'W', 'award_year' => 2026]);
+        $submission = Submission::where('research_record_id', $id)->first();
+
+        foreach (['Add the organiser', 'Attach the letter'] as $remarks) {
+            Sanctum::actingAs($this->lecturer);
+            $this->postJson("/api/v1/submissions/{$submission->id}/submit")->assertOk();
+            Sanctum::actingAs($this->tdpp);
+            $this->postJson("/api/v1/submissions/{$submission->id}/claim")->assertOk();
+            $this->postJson("/api/v1/submissions/{$submission->id}/request-revision", ['remarks' => $remarks])->assertOk();
+            $this->travel(1)->days();
+        }
+
+        Sanctum::actingAs($this->lecturer);
+        $this->getJson('/api/v1/home')->assertOk()->assertJsonPath('data.mine.revisions.items.0.remarks', 'Attach the letter');
+    }
+
+    #[Test]
+    public function the_queue_leaves_out_what_the_reviewer_cannot_judge(): void
+    {
+        Sanctum::actingAs($this->tdpp);
+        $before = $this->getJson('/api/v1/submissions/queue')->assertOk()->json('meta.total');
+
+        $submission = Submission::where('status', 'SUBMITTED')->first();
+        $submission->update(['submitted_by' => $this->tdpp->id]);
+        $this->assertSame($before - 1, $this->getJson('/api/v1/submissions/queue')->json('meta.total'));
+
+        Submission::where('status', 'SUBMITTED')->whereKeyNot($submission->id)->first()->researchRecord->delete();
+        $this->assertSame($before - 2, $this->getJson('/api/v1/submissions/queue')->json('meta.total'));
+    }
+
+    #[Test]
     public function home_shows_each_role_only_what_it_can_act_on(): void
     {
         Sanctum::actingAs($this->lecturer);

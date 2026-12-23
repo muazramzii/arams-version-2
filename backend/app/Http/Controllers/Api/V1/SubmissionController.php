@@ -73,8 +73,14 @@ class SubmissionController extends Controller
         // Admin may observe any queue; a TDPP is confined to their own.
         $query->when(
             ! $user->isAdmin(),
-            fn ($q) => $q->whereIn('faculty_id_at_submission', $facultyIds ?: [0]),
+            fn ($q) => $q
+                ->whereIn('faculty_id_at_submission', $facultyIds ?: [0])
+                // Their own work is somebody else's to judge.
+                ->where('submitted_by', '!=', $user->id),
         );
+
+        // A deleted record leaves its submission behind, with nothing to review.
+        $query->whereHas('researchRecord');
 
         return SubmissionResource::collection(
             // Longest wait first.
