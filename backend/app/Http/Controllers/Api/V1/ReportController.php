@@ -88,11 +88,10 @@ class ReportController extends Controller
             ->with('definition:id,code,title')
             ->when(! $request->user()->isAdmin(), fn ($q) => $q->where('requested_by', $request->user()->id))
             ->latest()
-            ->limit($request->integer('limit', 50))
-            ->get()
-            ->map(fn (ReportRun $r) => $this->present($r));
+            ->latest('id')
+            ->paginate($this->perPage($request));
 
-        return response()->json(['data' => $runs]);
+        return $this->page($runs, fn (ReportRun $r) => $this->present($r));
     }
 
     public function download(ReportRun $reportRun, Request $request): StreamedResponse

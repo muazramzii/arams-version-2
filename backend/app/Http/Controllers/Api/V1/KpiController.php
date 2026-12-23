@@ -221,7 +221,7 @@ class KpiController extends Controller
             : ($user->staffProfile?->currentAppointments()->pluck('faculty_id')->all() ?? []);
 
         if ($facultyIds !== null && $facultyIds === []) {
-            return response()->json(['data' => []]);
+            return response()->json(['data' => [], 'meta' => ['current_page' => 1, 'last_page' => 1, 'per_page' => 0, 'total' => 0]]);
         }
 
         $periodId = $request->integer('period_id') ?: null;
@@ -232,8 +232,12 @@ class KpiController extends Controller
                 'affiliations',
                 fn ($a) => $a->whereIn('faculty_id', $facultyIds)->whereNull('valid_to'),
             ))
+            ->when($this->likeTerm($request), fn ($q, $term) => $q->where(fn ($w) => $w
+                ->where('full_name', 'like', $term)
+                ->orWhere('staff_no', 'like', $term)))
             ->orderBy('full_name')
-            ->get(['id', 'user_id', 'full_name', 'staff_no', 'is_archived']);
+            ->orderBy('id')
+            ->paginate($this->perPage($request), ['id', 'user_id', 'full_name', 'staff_no', 'is_archived']);
 
         $assignments = KpiAssignment::query()
             ->whereIn('staff_profile_id', $staff->pluck('id'))
@@ -245,8 +249,7 @@ class KpiController extends Controller
             ->get()
             ->groupBy('staff_profile_id');
 
-        return response()->json([
-            'data' => $staff->map(fn (StaffProfile $person) => [
+        return $this->page($staff, fn (StaffProfile $person) => [
                 'id'          => $person->id,
                 'full_name'   => $person->full_name,
                 'staff_no'    => $person->staff_no,
@@ -260,7 +263,6 @@ class KpiController extends Controller
                         'status'   => $assignment->status->value,
                         'deadline' => $assignment->deadline?->toDateString(),
                     ])->values(),
-            ]),
         ]);
     }
 
