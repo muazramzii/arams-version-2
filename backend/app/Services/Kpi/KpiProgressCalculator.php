@@ -10,6 +10,7 @@ use App\Models\KpiProgress;
 use App\Models\KpiTarget;
 use App\Models\ResearchRecord;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * D4: credit follows the research record's own effective date.
@@ -53,6 +54,12 @@ class KpiProgressCalculator
                     $this->recomputeTarget($target);
                 }
             }
+
+            Log::info('kpi.progress_recalculated', [
+                'entity_type' => 'research_record',
+                'entity_id'   => $record->id,
+                'targets'     => $affected->unique()->values()->all(),
+            ]);
         });
     }
 
@@ -172,15 +179,24 @@ class KpiProgressCalculator
             ->with(['researchType', 'publication.indexings.indexing'])
             ->get();
 
-        DB::transaction(function () use ($target, $records) {
-            foreach ($records as $record) {
-                if ($this->criteria->matches($target, $record)) {
-                    $this->credit($target, $record);
-                }
+        $credited = DB::transaction(function () use ($target, $records) {
+            $matching = $records->filter(fn (ResearchRecord $r) => $this->criteria->matches($target, $r));
+
+            foreach ($matching as $record) {
+                $this->credit($target, $record);
             }
 
             $this->recomputeTarget($target);
+
+            return $matching->count();
         });
+
+        Log::info('kpi.target_backfilled', [
+            'entity_type' => 'kpi_target',
+            'entity_id'   => $target->id,
+            'considered'  => $records->count(),
+            'credited'    => $credited,
+        ]);
     }
 
     /** Recompute a target's progress from its contributions. */

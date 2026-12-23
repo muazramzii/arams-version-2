@@ -49,6 +49,7 @@ services:
       CACHE_STORE: database
       QUEUE_CONNECTION: database
       LOG_CHANNEL: stderr
+      LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MAIL_MAILER: ${MAIL_MAILER:-log}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
