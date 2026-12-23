@@ -36,7 +36,25 @@ class ResearchRecordController extends Controller
             $query->where('owner_staff_profile_id', $user->staffProfile?->id ?? 0);
         } elseif ($user->isTdpp()) {
             $facultyIds = $user->staffProfile?->currentAppointments()->pluck('faculty_id')->all() ?? [];
-            $query->whereIn('attributed_faculty_id', $facultyIds ?: [0]);
+            // Their faculty's approved work, plus their own at any stage: a TDPP
+            // is a researcher too, and a draft has no attributed faculty yet.
+            $query->where(fn ($q) => $q
+                ->whereIn('attributed_faculty_id', $facultyIds ?: [0])
+                ->orWhere('owner_staff_profile_id', $user->staffProfile?->id ?? 0));
+        }
+
+        if ($request->boolean('mine')) {
+            $query->where('owner_staff_profile_id', $user->staffProfile?->id ?? 0);
+        }
+
+        if ($term = $this->likeTerm($request)) {
+            $query->where(fn ($q) => $q
+                ->where('display_title', 'like', $term)
+                ->orWhereHas('owner', fn ($o) => $o->where('full_name', 'like', $term)));
+        }
+
+        if ($status = $request->query('status')) {
+            $query->whereHas('submission', fn ($q) => $q->where('status', $status));
         }
 
         if ($type = $request->query('type')) {
@@ -52,7 +70,11 @@ class ResearchRecordController extends Controller
         }
 
         return ResearchRecordResource::collection(
-            $query->latest('effective_date')->cursorPaginate($request->integer('per_page', 25))
+            // Undated records first: they are the ones that need attention.
+            $query->orderByRaw('effective_date IS NULL DESC')
+                ->orderByDesc('effective_date')
+                ->orderByDesc('id')
+                ->paginate($this->perPage($request))
         );
     }
 

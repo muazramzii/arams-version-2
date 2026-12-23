@@ -49,8 +49,12 @@ class SubmissionController extends Controller
             $query->where('faculty_id_at_submission', $facultyId);
         }
 
+        if ($term = $this->likeTerm($request)) {
+            $query->whereHas('researchRecord', fn ($q) => $q->where('display_title', 'like', $term));
+        }
+
         return SubmissionResource::collection(
-            $query->latest('submitted_at')->cursorPaginate($request->integer('per_page', 25))
+            $query->latest('submitted_at')->latest('id')->paginate($this->perPage($request))
         );
     }
 
@@ -73,7 +77,8 @@ class SubmissionController extends Controller
         );
 
         return SubmissionResource::collection(
-            $query->orderBy('submitted_at')->cursorPaginate($request->integer('per_page', 25))
+            // Longest wait first.
+            $query->orderBy('submitted_at')->orderBy('id')->paginate($this->perPage($request))
         );
     }
 
