@@ -9,6 +9,7 @@ use App\Models\KpiContribution;
 use App\Models\KpiProgress;
 use App\Models\KpiTarget;
 use App\Models\ResearchRecord;
+use App\Services\Notification\NotificationService;
 use App\Support\LocalDate;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,10 @@ use Illuminate\Support\Facades\Log;
  */
 class KpiProgressCalculator
 {
-    public function __construct(private readonly CriteriaEvaluator $criteria) {}
+    public function __construct(
+        private readonly CriteriaEvaluator $criteria,
+        private readonly NotificationService $notifications,
+    ) {}
 
     /**
      * Re-evaluate every target this record could contribute to.
@@ -304,10 +308,21 @@ class KpiProgressCalculator
         }
 
         $metAt = $assignment->closed_at ?? now();
+        $firstTime = $assignment->closed_at === null;
 
         $assignment->update([
             'status'    => LocalDate::hasPassed($assignment->deadline, $metAt) ? 'MET_LATE' : 'MET',
             'closed_at' => $metAt,
         ]);
+
+        if ($firstTime && ($userId = $assignment->staffProfile?->user_id)) {
+            $this->notifications->kpiMilestone($userId, [
+                'assignment_id' => $assignment->id,
+                'measure'       => $assignment->target->measure->label,
+                'period'        => $assignment->target->period->code,
+                'achieved'      => $achieved,
+                'target_value'  => $targetValue,
+            ]);
+        }
     }
 }
