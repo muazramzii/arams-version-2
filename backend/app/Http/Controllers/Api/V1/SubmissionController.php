@@ -165,7 +165,7 @@ class SubmissionController extends Controller
 
     /**
      * Faculties with no serving TDPP. Under D1 nobody can validate there, so
-     * this is an operational alert rather than a statistic — FKAAS has 77
+     * this is an operational alert rather than a statistic — FAST has 77
      * lecturers and no appointment.
      */
     public function coverageGaps(): JsonResponse

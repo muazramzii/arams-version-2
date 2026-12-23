@@ -234,7 +234,7 @@ class SchemaConstraintTest extends TestCase
     }
 
     /**
-     * D1 blocker — FKAAS has 77 lecturers and no TDPP appointment, so the
+     * D1 blocker — FAST has 77 lecturers and no TDPP appointment, so the
      * system must be able to name faculties where nobody can validate.
      */
     #[Test]
@@ -260,7 +260,7 @@ class SchemaConstraintTest extends TestCase
             fn ($q) => $q->whereNull('valid_to')
         )->pluck('code');
 
-        $this->assertContains('FKAAS', $uncovered->all());
+        $this->assertContains('FAST', $uncovered->all());
         $this->assertNotContains('FSKTM', $uncovered->all());
     }
 }
