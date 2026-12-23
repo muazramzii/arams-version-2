@@ -183,8 +183,11 @@ function Detail({
   const isDraft = submission.status === "DRAFT";
 
   function finished(flash: string, to?: string) {
-    // Everything that lists or counts this record is now out of date.
-    void queryClient.invalidateQueries();
+    // Everything that lists or counts this record is now out of date. On the way
+    // out, this page must not load its own record again: it may be deleted.
+    const isThisPage = (key: readonly unknown[]) => Boolean(to) && key[1] === "one";
+    void queryClient.invalidateQueries({ predicate: ({ queryKey }) => !isThisPage(queryKey) });
+    void queryClient.invalidateQueries({ predicate: ({ queryKey }) => isThisPage(queryKey), refetchType: "none" });
     setAsking(null);
     setRemarks("");
     navigate(to ?? `/submissions/${submission.id}`, { replace: !to, state: { flash } });

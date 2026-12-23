@@ -21,22 +21,28 @@ Database, API and the core web application are built and verified end to end.
 | 4a | Backend — auth, roles, policies, audit | ✅ Complete and verified |
 | 4b | Backend — research records, submissions, validation | ✅ Complete and verified |
 | 4c | Backend — KPI engine and endpoints | ✅ Complete and verified |
-| 4d | Backend — analytics, reports, notifications, audit | ✅ Complete (CSV reports; PDF/XLSX pending) |
-| 5 | Frontend — React app for Lecturer, TDPP, Admin | ✅ Core complete and verified |
+| 4d | Backend — analytics, reports, notifications, audit | ✅ Complete (reports are CSV) |
+| 5 | Frontend — React app for Lecturer, TDPP, Admin | ✅ Complete; rebuilt on one design direction |
 | 6 | Integration — React ↔ API ↔ MySQL | ✅ Verified in the running app |
 | — | ARAMS 1.0 data migration | ⚙️ Rehearsed against real data; awaiting two decisions |
-| 7–8 | Full test coverage, accessibility, hardening | In progress |
+| 7–8 | CI, Docker, hardening, logging, performance, QA | ✅ Complete; see what remains in [Deployment](docs/operations/DEPLOYMENT.md#known-limitations) |
 
 ## Documentation
 
-Both documents are self-contained HTML — open them in a browser, or view the hosted versions.
+The two HTML documents are self-contained: open them in a browser.
 
 | Document | Contents |
 |---|---|
 | [`docs/phase0-1-system-audit.html`](docs/phase0-1-system-audit.html) | Audit of ARAMS 1.0: architecture, modules, roles, workflow, schema and real-data assessment, ranked technical debt, and the proposed 2.0 blueprint |
 | [`docs/phase2-data-architecture.html`](docs/phase2-data-architecture.html) | Full data architecture: domain model, entity model, ERDs, table specifications, keys, constraints, indexes, normalization, soft-delete strategy, and migration mapping |
+| [`docs/research/UTHM_INSTITUTIONAL_RESEARCH.md`](docs/research/UTHM_INSTITUTIONAL_RESEARCH.md) | What official UTHM sources say, and what is still unverified |
+| [`docs/engineering/TESTING_AND_CI.md`](docs/engineering/TESTING_AND_CI.md) | How to run the checks, and what CI proves |
+| [`docs/engineering/LOGGING.md`](docs/engineering/LOGGING.md) | What is logged, and what must not be |
+| [`docs/operations/DEPLOYMENT.md`](docs/operations/DEPLOYMENT.md) | Production settings, release order, daily jobs, known limitations |
+| [`docs/security/mail-credential-rotation.md`](docs/security/mail-credential-rotation.md) | Replacing the ARAMS 1.0 mail password |
+| [`frontend/DESIGN.md`](frontend/DESIGN.md) | The design direction every screen follows |
 
-Every figure in both documents was derived by querying the actual production dump, not estimated.
+Every figure in the two HTML documents was derived by querying the actual production dump, not estimated.
 
 ## Repository layout
 
@@ -58,21 +64,25 @@ Every figure in both documents was derived by querying the actual production dum
 │   ├── app/Policies/               6 policies — where D1 is enforced
 │   ├── app/Services/               workflow · KPI · analytics · reporting
 │   │                                notifications · audit · attribution
-│   ├── database/migrations/        15 migrations — 69 tables
+│   ├── database/migrations/        18 migrations — 71 tables
 │   ├── database/seeders/           reference data and initial data
 │   └── tests/Feature/              constraints · role boundaries · lifecycle
 │
 ├── frontend/                       ARAMS 2.0 — React 19 + TypeScript + Vite
-│   ├── src/features/               auth · dashboard · research · submissions
+│   ├── DESIGN.md                   the design direction
+│   ├── src/features/               auth · home · research · submissions
 │   │                                validation · kpi · analytics · reports
-│   │                                audit · notifications · admin · profile
-│   ├── src/components/ui/          shared primitives, incl. the four async states
+│   │                                activity · notifications · admin · profile
+│   ├── src/components/             shared parts: forms, dialogs, lists, charts
 │   └── src/lib/api.ts              typed client with the shared error envelope
 │
 ├── database/
 │   └── arams_uthm_schema.sql       ARAMS 1.0 structure only — no data
 │
-└── docs/                           Phase 0–2 deliverables
+├── compose.yaml                    the whole system: web, API, database, scheduler
+├── .github/workflows/ci.yml        five checks on every pull request
+│
+└── docs/                           audit, architecture, research, operations
 ```
 
 ## Running everything with Docker
@@ -122,11 +132,11 @@ by the database rather than by convention.
 |---|---|
 | Tables | 71 |
 | Foreign keys | 88 |
-| Unique constraints | 52 |
-| Check constraints | 25 |
-| Indexes | 232 |
-| API routes (`/api/v1`) | 64 |
-| Tests | 105 passing |
+| Unique constraints | 55 |
+| Check constraints | 26 |
+| Indexes | 251 |
+| API routes (`/api/v1`) | 67 |
+| Tests | 161 passing (680 assertions) |
 
 ## Running the frontend
 
@@ -190,6 +200,10 @@ that ARAMS 2.0 refuses it:
   from the client; D5 benchmarks suppress the median until enough faculties
   report; a new submission notifies the serving TDPP and *not* Admin; reports
   are scoped at generation and bind that scope into the artifact.
+- **`ReportContentsTest`** — each of the twelve reports holds what its title
+  promises: the latest H-Index rather than the highest, the records behind a
+  KPI result, how long each submission has waited; drafts never leave their
+  author, and nobody can report on a researcher outside their scope.
 
 ## Database
 
@@ -248,10 +262,10 @@ data cleaning is reviewable after the fact.
 The schema accommodates both of these, so Phase 3 was not blocked. They block
 **committing** the ARAMS 1.0 migration, which the rehearsal has now quantified.
 
-1. **FKAAS has 77 lecturers and no TDPP appointment.** Under D1 their submissions
-   have no validator. The rehearsal confirms FKAAS is the only faculty in this
-   state. **The remedy now exists in the product**: Administration → Faculty
-   coverage flags it and appoints a TDPP, which is verified to unblock
+1. **FAST (FKAAS in ARAMS 1.0) has 77 lecturers and no TDPP appointment.** Under D1 their submissions
+   have no validator. The rehearsal confirms it is the only faculty in this
+   state. **The remedy now exists in the product**: Administration
+   flags it and appoints a TDPP, which is verified to unblock
    submission without granting Admin any validation power. Still needs someone
    named before those 77 accounts are activated.
 2. **88 records have no effective date** (70 of 71 grants, all 18 IP records).

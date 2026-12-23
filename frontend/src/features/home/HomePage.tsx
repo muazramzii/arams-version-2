@@ -61,7 +61,7 @@ export function HomePage() {
           title="Waiting for your decision"
           action={
             <Link to="/validation" className={textLink}>
-              See all {formatNumber(validation.waiting.total)}
+              {validation.waiting.total > 1 ? `See all ${formatNumber(validation.waiting.total)}` : "Open validation"}
             </Link>
           }
         >
