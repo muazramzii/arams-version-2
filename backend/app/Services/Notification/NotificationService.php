@@ -2,6 +2,7 @@
 
 namespace App\Services\Notification;
 
+use App\Models\KpiAssignment;
 use App\Models\Submission;
 use App\Models\User;
 use App\Services\Organisation\AffiliationResolver;
@@ -100,6 +101,44 @@ class NotificationService
     public function kpiAssigned(int $recipientUserId, array $payload): void
     {
         $this->send(collect([$recipientUserId]), self::KPI_ASSIGNED, $payload, '/kpi');
+    }
+
+    /**
+     * Remind once per threshold. Thresholds are matched as "at or below", so a
+     * day on which the scheduler did not run delays a reminder, not loses it.
+     *
+     * @param array<int> $thresholds
+     */
+    public function kpiDeadlineNear(KpiAssignment $assignment, int $daysLeft, array $thresholds): bool
+    {
+        $threshold = collect($thresholds)->filter(fn (int $t) => $daysLeft <= $t)->min();
+        $userId = $assignment->staffProfile->user_id;
+
+        $alreadySent = $threshold === null || DB::table('notifications')
+            ->where('notifiable_user_id', $userId)
+            ->where('type', self::KPI_DEADLINE_NEAR)
+            ->where('data->assignment_id', $assignment->id)
+            // A changed deadline starts its reminders again.
+            ->where('data->deadline', $assignment->deadline->toDateString())
+            ->where('data->threshold', '<=', $threshold)
+            ->exists();
+
+        if ($alreadySent) {
+            return false;
+        }
+
+        $this->send(collect([$userId]), self::KPI_DEADLINE_NEAR, [
+            'assignment_id' => $assignment->id,
+            'measure'       => $assignment->target->measure->label,
+            'period'        => $assignment->target->period->code,
+            'deadline'      => $assignment->deadline->toDateString(),
+            'days_left'     => $daysLeft,
+            'threshold'     => $threshold,
+            'achieved'      => (float) ($assignment->progress->first()?->achieved_value ?? 0),
+            'target_value'  => (float) $assignment->target->target_value,
+        ], '/kpi');
+
+        return true;
     }
 
     public function kpiMilestone(int $recipientUserId, array $payload): void

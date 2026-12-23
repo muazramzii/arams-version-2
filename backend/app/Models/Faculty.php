@@ -12,7 +12,7 @@ class Faculty extends Model
 {
     use SoftDeletes;
 
-    protected $fillable = ['code', 'name', 'name_ms', 'is_active', 'sort_order'];
+    protected $fillable = ['code', 'legacy_code', 'name', 'name_ms', 'is_active', 'sort_order'];
 
     protected function casts(): array
     {

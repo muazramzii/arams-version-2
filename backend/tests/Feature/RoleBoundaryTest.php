@@ -325,11 +325,11 @@ class RoleBoundaryTest extends TestCase
     #[Test]
     public function submitting_is_refused_when_the_faculty_has_no_tdpp(): void
     {
-        // FKAAS is the real case: 77 lecturers, no appointment.
-        $fkaas    = Faculty::where('code', 'FKAAS')->first();
-        $lecturer = $this->makeUser('Lecturer', 'fkaas@uthm.edu.my', $fkaas);
+        // FAST is the real case: 77 lecturers, no appointment.
+        $fast    = Faculty::where('code', 'FAST')->first();
+        $lecturer = $this->makeUser('Lecturer', 'fkaas@uthm.edu.my', $fast);
 
-        $submission = $this->submissionFor($lecturer, $fkaas, 'DRAFT');
+        $submission = $this->submissionFor($lecturer, $fast, 'DRAFT');
 
         Sanctum::actingAs($lecturer);
         $response = $this->postJson("/api/v1/submissions/{$submission->id}/submit")
@@ -351,7 +351,7 @@ class RoleBoundaryTest extends TestCase
         $codes = collect($this->getJson('/api/v1/submissions/coverage-gaps')->json('data'))
             ->pluck('code');
 
-        $this->assertContains('FKAAS', $codes->all());
+        $this->assertContains('FAST', $codes->all());
         $this->assertNotContains('FSKTM', $codes->all());
     }
 }
