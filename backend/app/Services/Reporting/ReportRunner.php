@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\Analytics\AnalyticsScope;
 use App\Services\Audit\AuditLogger;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -80,6 +81,14 @@ class ReportRunner
             ]);
         } catch (\Throwable $e) {
             $run->update(['status' => 'FAILED']);
+
+            Log::error('report.failed', [
+                'entity_type' => 'report_run',
+                'entity_id'   => $run->id,
+                'definition'  => $definition->code,
+                'exception'   => $e::class,
+            ]);
+
             throw $e;
         }
 
