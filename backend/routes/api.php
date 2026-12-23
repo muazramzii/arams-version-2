@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\V1\AuditController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\GrantProjectController;
+use App\Http\Controllers\Api\V1\HomeController;
 use App\Http\Controllers\Api\V1\KpiController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ProfileController;
@@ -87,6 +88,8 @@ Route::middleware('auth:sanctum')->group(function () {
         ->name('grant-projects.store');
 
     // ── Submissions and validation ──────────────────────────────────────
+    Route::get('home', HomeController::class)->name('home');
+
     Route::get('submissions', [SubmissionController::class, 'index'])->name('submissions.index');
 
     // The TDPP validation queue. Declared before {submission} so the literal
@@ -119,6 +122,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:TDPP')->group(function () {
         Route::post('submissions/{submission}/claim', [SubmissionController::class, 'claim'])
             ->name('submissions.claim');
+        Route::post('submissions/{submission}/release', [SubmissionController::class, 'release'])
+            ->name('submissions.release');
         Route::post('submissions/{submission}/approve', [SubmissionController::class, 'approve'])
             ->name('submissions.approve');
         Route::post('submissions/{submission}/reject', [SubmissionController::class, 'reject'])
