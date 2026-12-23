@@ -1,0 +1,46 @@
+# Deployment and environment
+
+ARAMS 2.0 has not been deployed to any UTHM environment. This describes what a
+deployment must get right; it does not authorise one.
+
+## Configuration that differs in production
+
+| Variable | Development | Production |
+|---|---|---|
+| `APP_ENV` | `local` | `production` |
+| `APP_DEBUG` | `true` | `false` (the app forces it off in production and logs `config.debug_forced_off` if it was on) |
+| `APP_KEY` | generated | generated once, kept secret, backed up; changing it invalidates encrypted data |
+| `APP_URL` | localhost | the public HTTPS address |
+| `LOG_LEVEL` | `debug` | `info` |
+| `DB_*` | local root | a dedicated user with rights on this database only, and a password |
+| `SANCTUM_TOKEN_EXPIRATION_MINUTES` | `480` | how long a login lasts; 480 is one working day |
+| `CORS_ALLOWED_ORIGINS` | empty | empty when the SPA and API share one origin (recommended) |
+| `TRUSTED_PROXIES` | empty | the reverse proxy's address or range; without it, every user behind the proxy shares one login throttle |
+| `MAIL_*` | `log` | the real mailer, set on the server only |
+
+Anything prefixed `VITE_` is compiled into the JavaScript that every visitor
+downloads. Never put a secret there.
+
+## Release order
+
+1. Back up the database and confirm the backup restores.
+2. `php artisan down`
+3. Deploy the code; `composer install --no-dev --optimize-autoloader`.
+4. `php artisan migrate --force`
+5. `php artisan config:cache && php artisan route:cache`
+6. Restart PHP-FPM and any queue worker.
+7. `php artisan up`, then check `/up`.
+
+To roll back: `php artisan down`, redeploy the previous release, and restore the
+backup from step 1. `migrate:rollback` is proven in CI to undo the schema, but it
+drops the data in the tables it removes, so it is not a substitute for a backup.
+
+## Known limitations
+
+- The API token is kept in the browser's `localStorage`, so a cross-site
+  scripting flaw could read it. Expiry limits the damage; it does not remove it.
+- Expired tokens are rejected but stay in `personal_access_tokens` until
+  `php artisan sanctum:prune-expired` is run on a schedule.
+- Security headers (HSTS, CSP) belong on the web server in front of the app.
+- Credentials used by ARAMS 1.0 mail still need rotating by their owner: see
+  `docs/security/mail-credential-rotation.md`.
