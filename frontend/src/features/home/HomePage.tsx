@@ -61,7 +61,7 @@ export function HomePage() {
           title="Waiting for your decision"
           action={
             <Link to="/validation" className={textLink}>
-              See all {formatNumber(validation.waiting.total)}
+              {validation.waiting.total > 1 ? `See all ${formatNumber(validation.waiting.total)}` : "Open validation"}
             </Link>
           }
         >
@@ -108,7 +108,7 @@ export function HomePage() {
           action={
             mine.drafts.total > mine.drafts.items.length && (
               <Link to="/research?status=DRAFT" className={textLink}>
-                See all {formatNumber(mine.drafts.total)}
+                {mine.drafts.total > 1 ? `See all ${formatNumber(mine.drafts.total)}` : "Open drafts"}
               </Link>
             )
           }
