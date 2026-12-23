@@ -132,3 +132,5 @@ export type Notification = {
 };
 
 export type Envelope<T> = { data: T; meta?: Record<string, unknown> };
+
+export type PageMeta = { current_page: number; last_page: number; per_page: number; total: number };
