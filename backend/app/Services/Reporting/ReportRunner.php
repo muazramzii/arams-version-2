@@ -2,15 +2,16 @@
 
 namespace App\Services\Reporting;
 
+use App\Models\Faculty;
 use App\Models\KpiPeriod;
 use App\Models\ReportDefinition;
 use App\Models\ReportRun;
-use App\Models\ResearchRecord;
+use App\Models\StaffProfile;
 use App\Models\User;
 use App\Services\Analytics\AnalyticsScope;
 use App\Services\Audit\AuditLogger;
 use App\Support\LocalDate;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -30,7 +31,10 @@ class ReportRunner
     /** Formats that actually produce a file today. */
     public const SUPPORTED_FORMATS = ['CSV'];
 
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly ReportContents $contents,
+    ) {}
 
     public function run(
         ReportDefinition $definition,
@@ -45,6 +49,12 @@ class ReportRunner
                 . 'CSV and convert it.'
             );
         }
+
+        // Keep only what this report applies, so the run never claims a filter
+        // that did nothing.
+        $parameters = array_filter(
+            Arr::only($parameters, ReportContents::options($definition->code)),
+        );
 
         $run = ReportRun::create([
             'report_definition_id' => $definition->id,
@@ -102,111 +112,65 @@ class ReportRunner
         return $run->fresh();
     }
 
-    /** The records a report covers, within the requester's scope. */
-    private function records(string $code, AnalyticsScope $scope, array $parameters): Builder
-    {
-        $query = ResearchRecord::query()
-            ->when(
-                // Approved-only is the default; anything else is deliberate.
-                ! ($parameters['include_unvalidated'] ?? false),
-                fn (Builder $q) => $q->countable(),
-            );
-
-        if ($scope->isStaff()) {
-            $query->ownedBy($scope->staffProfileId);
-        } elseif ($scope->isFaculty()) {
-            $query->whereIn('research_records.attributed_faculty_id', $scope->facultyIds ?: [0]);
-        }
-
-        if (! empty($parameters['period_id']) && $period = KpiPeriod::find($parameters['period_id'])) {
-            $query->inPeriod($period);
-        }
-
-        if (! empty($parameters['faculty_id']) && $scope->canSeeFaculty((int) $parameters['faculty_id'])) {
-            $query->where('research_records.attributed_faculty_id', $parameters['faculty_id']);
-        }
-
-        $typeCode = match ($code) {
-            'PUBLICATIONS'    => 'PUBLICATION',
-            'GRANTS'          => 'GRANT',
-            'RESEARCH_INCOME' => 'RESEARCH_INCOME',
-            'IP'              => 'IP_RECORD',
-            'AWARDS'          => 'AWARD',
-            default           => null,
-        };
-
-        if ($typeCode) {
-            $query->whereHas('researchType', fn (Builder $q) => $q->where('code', $typeCode));
-        }
-
-        if ($code === 'DATA_QUALITY') {
-            $query->where('research_records.effective_date_precision', 'UNKNOWN');
-        }
-
-        return $query->orderBy('research_records.effective_date')->orderBy('research_records.id');
-    }
-
     /**
      * Provenance is written into the file itself, so a printed report can be
      * traced back to the query that produced it.
-     *
-     * One joined query, written row by row. Loading every record as a model and
-     * looking up its submission separately took 34 seconds and 16,731 queries
-     * at UTHM's size — longer than a web request may run.
      *
      * @param  resource  $file
      */
     private function writeCsv($file, ReportDefinition $definition, AnalyticsScope $scope, array $parameters): int
     {
-        $query = $this->records($definition->code, $scope, $parameters);
-        $rowCount = (clone $query)->count();
+        [$headings, $rows] = $this->contents->build($definition->code, $scope, $parameters);
+
+        // Written first, because the top of the file says how many rows follow.
+        $body = fopen('php://temp/maxmemory:4194304', 'r+');
+        $rowCount = 0;
+
+        foreach ($rows as $row) {
+            fputcsv($body, array_map(self::asText(...), [++$rowCount, ...$row]));
+        }
 
         // Excel reads a file without this mark as Windows-1252 and garbles accents.
         fwrite($file, "\xEF\xBB\xBF");
 
-        fputcsv($file, ['ARAMS 2.0 — ' . $definition->title]);
+        fputcsv($file, ['ARAMS 2.0: ' . $definition->title]);
         fputcsv($file, ['Generated', LocalDate::now()->format('D, j M Y g:i A') . ' (Malaysia time)']);
-        fputcsv($file, ['Scope', $scope->level]);
-        fputcsv($file, ['Rows', $rowCount]);
-        fputcsv($file, ($parameters['include_unvalidated'] ?? false)
-            ? ['WARNING', 'Includes records that have NOT been validated.']
-            : ['Data', 'Validated (approved) records only']);
 
-        fputcsv($file, []);
-        fputcsv($file, ['#', 'Researcher', 'Staff No', 'Faculty', 'Type', 'Title',
-            'Effective Date', 'Date Precision', 'Status']);
-
-        $number = 0;
-
-        $rows = $query
-            ->leftJoin('staff_profiles', 'staff_profiles.id', '=', 'research_records.owner_staff_profile_id')
-            ->leftJoin('faculties', 'faculties.id', '=', 'research_records.attributed_faculty_id')
-            ->leftJoin('research_types', 'research_types.id', '=', 'research_records.research_type_id')
-            ->leftJoin('submissions', 'submissions.research_record_id', '=', 'research_records.id')
-            ->select([
-                'staff_profiles.full_name', 'staff_profiles.staff_no',
-                'faculties.code as faculty', 'research_types.label as type',
-                'research_records.display_title', 'research_records.effective_date',
-                'research_records.effective_date_precision', 'submissions.status',
-            ])
-            ->toBase()
-            ->cursor();
-
-        foreach ($rows as $row) {
-            fputcsv($file, array_map(self::asText(...), [
-                ++$number,
-                $row->full_name,
-                $row->staff_no,
-                $row->faculty,
-                $row->type,
-                $row->display_title,
-                $row->effective_date,
-                $row->effective_date_precision,
-                $row->status ?? 'NONE',
-            ]));
+        foreach ($this->coverage($scope, $parameters) as $line) {
+            fputcsv($file, array_map(self::asText(...), $line));
         }
 
+        fputcsv($file, ['Rows', $rowCount]);
+        fputcsv($file, $this->contents->basis($definition->code, $parameters));
+        fputcsv($file, []);
+        fputcsv($file, ['#', ...$headings]);
+
+        rewind($body);
+        stream_copy_to_stream($body, $file);
+        fclose($body);
+
         return $rowCount;
+    }
+
+    /** Whose research, and when, in words. */
+    private function coverage(AnalyticsScope $scope, array $parameters): array
+    {
+        $facultyId = $parameters['faculty_id'] ?? null;
+        $facultyIds = $facultyId && $scope->canSeeFaculty((int) $facultyId) ? [$facultyId] : $scope->facultyIds;
+        $staffId = $parameters['staff_id'] ?? ($scope->isStaff() ? $scope->staffProfileId : null);
+
+        $covers = match (true) {
+            $staffId !== null => StaffProfile::whereKey($staffId)->value('full_name'),
+            $facultyIds !== [] => Faculty::whereIn('id', $facultyIds)->orderBy('code')->pluck('code')->implode(', '),
+            default => 'The whole university',
+        };
+
+        return [
+            ['Covers', $covers],
+            ['Period', isset($parameters['period_id'])
+                ? KpiPeriod::whereKey($parameters['period_id'])->value('label')
+                : 'All time'],
+        ];
     }
 
     /**
