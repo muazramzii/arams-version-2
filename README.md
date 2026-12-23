@@ -35,6 +35,7 @@ The two HTML documents are self-contained: open them in a browser.
 |---|---|
 | [`docs/phase0-1-system-audit.html`](docs/phase0-1-system-audit.html) | Audit of ARAMS 1.0: architecture, modules, roles, workflow, schema and real-data assessment, ranked technical debt, and the proposed 2.0 blueprint |
 | [`docs/phase2-data-architecture.html`](docs/phase2-data-architecture.html) | Full data architecture: domain model, entity model, ERDs, table specifications, keys, constraints, indexes, normalization, soft-delete strategy, and migration mapping |
+| [`docs/COMPLETION_REPORT.md`](docs/COMPLETION_REPORT.md) | What is done, what is blocked, and what production still needs |
 | [`docs/research/UTHM_INSTITUTIONAL_RESEARCH.md`](docs/research/UTHM_INSTITUTIONAL_RESEARCH.md) | What official UTHM sources say, and what is still unverified |
 | [`docs/engineering/TESTING_AND_CI.md`](docs/engineering/TESTING_AND_CI.md) | How to run the checks, and what CI proves |
 | [`docs/engineering/LOGGING.md`](docs/engineering/LOGGING.md) | What is logged, and what must not be |
