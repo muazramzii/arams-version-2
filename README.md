@@ -75,9 +75,37 @@ Every figure in both documents was derived by querying the actual production dum
 └── docs/                           Phase 0–2 deliverables
 ```
 
+## Running everything with Docker
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:8080>. The first start creates the database,
+migrates it, and adds the demo accounts listed below. Nothing else needs to be
+installed. `docker compose down` stops it and keeps the data;
+`docker compose down -v` deletes the database as well.
+
+| Role | Email | Password |
+|---|---|---|
+| Lecturer | `lecturer@uthm.edu.my` | `arams-local-dev-only` |
+| TDPP | `tdpp@uthm.edu.my` | `arams-local-dev-only` |
+| Admin | `admin@uthm.edu.my` | `arams-local-dev-only` |
+
+These are fictional people, and the seeder refuses to run in production. Set
+`WEB_PORT`, `DB_PASSWORD` or `APP_KEY` in a root `.env` to override the
+defaults. `scripts/smoke-test.sh` checks a running stack from the outside.
+
+For a fast test run, use the in-memory database:
+
+```bash
+docker compose --profile test up -d --wait db-test
+cd backend && DB_PORT=3307 php artisan test
+```
+
 ## Running the backend
 
-Requires PHP 8.2+, Composer, and MySQL 8 or MariaDB 10.4+.
+Without Docker: PHP 8.2+, Composer, and MariaDB 10.4+.
 
 ```bash
 cd backend
@@ -92,13 +120,13 @@ by the database rather than by convention.
 
 | | Verified |
 |---|---|
-| Tables | 69 |
+| Tables | 71 |
 | Foreign keys | 88 |
 | Unique constraints | 52 |
 | Check constraints | 25 |
 | Indexes | 232 |
 | API routes (`/api/v1`) | 64 |
-| Tests | 90 passing, 321 assertions |
+| Tests | 105 passing |
 
 ## Running the frontend
 
