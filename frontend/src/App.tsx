@@ -1,22 +1,24 @@
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-
+import { BrowserRouter, Navigate, Route, Routes, useLocation, type Location } from "react-router-dom";
+import { AppLayout } from "./components/AppLayout";
+import { ButtonLink } from "./components/Button";
+import { Page } from "./components/Page";
+import { Empty, Loading } from "./components/States";
+import { ActivityPage } from "./features/activity/ActivityPage";
+import { AdminPage } from "./features/admin/AdminPage";
+import { AnalyticsPage } from "./features/analytics/AnalyticsPage";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { LoginPage } from "./features/auth/LoginPage";
-import { AppLayout } from "./components/AppLayout";
-import { DashboardPage } from "./features/dashboard/DashboardPage";
+import { HomePage } from "./features/home/HomePage";
+import { KpiPage } from "./features/kpi/KpiPage";
+import { NotificationsPage } from "./features/notifications/NotificationsPage";
+import { ProfilePage } from "./features/profile/ProfilePage";
+import { ReportsPage } from "./features/reports/ReportsPage";
+import { EditRecordPage, NewRecordPage } from "./features/research/RecordFormPage";
 import { ResearchListPage } from "./features/research/ResearchListPage";
 import { SubmissionDetailPage } from "./features/submissions/SubmissionDetailPage";
 import { ValidationQueuePage } from "./features/validation/ValidationQueuePage";
-import { AnalyticsPage } from "./features/analytics/AnalyticsPage";
-import { ReportsPage } from "./features/reports/ReportsPage";
-import { AuditPage } from "./features/audit/AuditPage";
-import { NotificationsPage } from "./features/notifications/NotificationsPage";
-import { KpiPage } from "./features/kpi/KpiPage";
-import { AdminPage } from "./features/admin/AdminPage";
-import { ProfilePage } from "./features/profile/ProfilePage";
-import { LoadingState } from "./components/ui";
 import { ApiError } from "./lib/api";
 
 const queryClient = new QueryClient({
@@ -34,26 +36,46 @@ const queryClient = new QueryClient({
 
 /**
  * Route guards keep the interface honest about what a role can reach. They are
- * NOT the authorization — every one of these views calls an API that enforces
+ * NOT the authorization: every one of these views calls an API that enforces
  * the same rule server-side. ARAMS 1.0's failure was having only this half.
  */
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, ended } = useAuth();
   const location = useLocation();
 
-  if (loading) return <LoadingState rows={6} label="Restoring your session" />;
-  if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
+  if (loading) return <Restoring />;
+  // Whoever signs in after a deliberate sign-out starts at their own Home.
+  if (!user) return <Navigate to="/login" replace state={ended === "signed-out" ? null : { from: location }} />;
 
   return <>{children}</>;
 }
 
 function RedirectIfAuthed({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
+  const from = (useLocation().state as { from?: Location } | null)?.from;
 
-  if (loading) return <LoadingState rows={4} label="Loading" />;
-  if (user) return <Navigate to="/" replace />;
+  if (loading) return <Restoring />;
+  if (user) return <Navigate to={from ? { pathname: from.pathname, search: from.search } : "/"} replace />;
 
   return <>{children}</>;
+}
+
+function Restoring() {
+  return (
+    <div className="shell">
+      <Loading label="Opening ARAMS" />
+    </div>
+  );
+}
+
+function NotFoundPage() {
+  return (
+    <Page title="Page not found">
+      <Empty title="There is nothing at this address" action={<ButtonLink to="/">Go to Home</ButtonLink>}>
+        The link may be old, or part of it may be missing.
+      </Empty>
+    </Page>
+  );
 }
 
 export default function App() {
@@ -78,20 +100,22 @@ export default function App() {
                 </RequireAuth>
               }
             >
-              <Route index element={<DashboardPage />} />
-              <Route path="profile" element={<ProfilePage />} />
-              <Route path="research" element={<ResearchListPage />} />
-              <Route path="submissions/:id" element={<SubmissionDetailPage />} />
+              <Route index element={<HomePage />} />
               <Route path="validation" element={<ValidationQueuePage />} />
+              <Route path="research" element={<ResearchListPage />} />
+              <Route path="research/new" element={<NewRecordPage />} />
+              <Route path="research/:id/edit" element={<EditRecordPage />} />
+              <Route path="submissions/:id" element={<SubmissionDetailPage />} />
               <Route path="kpi" element={<KpiPage />} />
               <Route path="analytics" element={<AnalyticsPage />} />
-              <Route path="admin" element={<AdminPage />} />
               <Route path="reports" element={<ReportsPage />} />
-              <Route path="audit" element={<AuditPage />} />
+              <Route path="admin" element={<AdminPage />} />
+              <Route path="profile" element={<ProfilePage />} />
+              <Route path="activity" element={<ActivityPage />} />
+              <Route path="audit" element={<Navigate to="/activity" replace />} />
               <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
-
-            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </AuthProvider>
       </BrowserRouter>

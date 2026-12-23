@@ -1,17 +1,17 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useAuth } from "./AuthContext";
+import { Button } from "../../components/Button";
+import { Field, FormError, Input } from "../../components/Form";
+import { useTitle } from "../../components/Page";
 import { ApiError } from "../../lib/api";
-import { Button, Field, Input } from "../../components/ui";
+import { useAuth } from "./AuthContext";
 
 export function LoginPage() {
-  const { login } = useAuth();
-  const navigate = useNavigate();
-
+  const { login, ended } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  useTitle("Sign in");
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -19,77 +19,78 @@ export function LoginPage() {
     setError(null);
 
     try {
+      // Signing in changes the user, and the router moves on from there.
       await login(email, password);
-      navigate("/", { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err : new ApiError(0, "Error", "Could not sign in."));
-    } finally {
+      setError(err);
       setSubmitting(false);
     }
   }
 
+  // A wrong password arrives attached to the email field. Say it once, for both.
+  const problem = error instanceof ApiError && error.errors ? new Error(error.fieldError("email") ?? error.detail) : error;
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[--color-paper] px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6">
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[--color-accent]">
-            Universiti Tun Hussein Onn Malaysia
-          </p>
-          <h1 className="mt-1 font-serif text-2xl font-semibold tracking-tight">ARAMS</h1>
-          <p className="mt-1 text-[13px] text-[--color-ink-3]">
+    <div className="grid min-h-dvh grid-rows-[auto_1fr] lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:grid-rows-1">
+      <header className="flex items-center gap-5 bg-brand px-6 py-6 text-white lg:flex-col lg:items-start lg:justify-between lg:p-14">
+        <img
+          src="/uthm-crest.webp"
+          alt="Universiti Tun Hussein Onn Malaysia"
+          width="215"
+          height="256"
+          fetchPriority="high"
+          className="h-16 w-auto lg:h-36"
+        />
+        <div>
+          <p className="font-serif text-3xl font-semibold leading-none lg:text-7xl">ARAMS</p>
+          <p className="mt-2 max-w-sm leading-snug text-brand-soft lg:mt-5 lg:text-xl">
             Academic Research Analytics and Monitoring System
           </p>
         </div>
+      </header>
 
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-4 border border-[--color-rule] bg-[--color-surface] p-5"
-        >
-          <Field label="Email address" required error={error?.fieldError("email")}>
-            <Input
-              type="email"
-              name="email"
-              autoComplete="username"
-              required
-              autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@uthm.edu.my"
-            />
-          </Field>
+      <main className="flex items-start px-6 py-10 lg:items-center lg:px-20">
+        <div className="w-full max-w-md">
+          <h1 className="font-serif text-4xl font-semibold leading-tight">Sign in</h1>
+          <p className="mt-2 text-lg text-ink-2">Use your UTHM email address and your ARAMS password.</p>
 
-          <Field label="Password" required error={error?.fieldError("password")}>
-            <Input
-              type="password"
-              name="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
-
-          {/* A failure with no field attached still has to be visible. */}
-          {error && !error.errors && (
-            <p role="alert" className="text-[12px] text-[--color-crit]">
-              {error.detail}
+          {ended === "expired" && !problem && (
+            <p role="status" className="mt-6 rounded-ctl bg-mist px-4 py-3">
+              Your session ended, so you were signed out. Sign in to carry on where you were.
             </p>
           )}
 
-          <Button type="submit" variant="primary" disabled={submitting}>
-            {submitting ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
+          <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-5">
+            <Field label="Email address">
+              <Input
+                type="email"
+                name="email"
+                autoComplete="username"
+                autoFocus
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </Field>
+            <Field label="Password">
+              <Input
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </Field>
+            <FormError error={problem} />
+            <Button type="submit" variant="primary" disabled={submitting}>
+              {submitting ? "Signing in" : "Sign in"}
+            </Button>
+          </form>
 
-        {/*
-          No role picker and no demo credentials. ARAMS 1.0 offered both: the
-          role was posted by the client, and three working logins were printed
-          on the page.
-        */}
-        <p className="mt-4 text-center text-[11px] text-[--color-ink-3]">
-          Trouble signing in? Contact your faculty administrator.
-        </p>
-      </div>
+          <p className="mt-8 text-ink-2">
+            Trouble signing in? Contact the ARAMS administrator.
+          </p>
+        </div>
+      </main>
     </div>
   );
 }

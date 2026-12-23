@@ -1,34 +1,16 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
+import { Button } from "../../components/Button";
+import { Entries, Entry, Page } from "../../components/Page";
+import { useListParams } from "../../components/Pager";
+import { Empty, Loaded } from "../../components/States";
 import { api } from "../../lib/api";
-import {
-  Card,
-  CardHeader,
-  Chip,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  Table,
-  Td,
-  Th,
-} from "../../components/ui";
+import { cn } from "../../lib/cn";
+import { daysUntil, formatDate, plural } from "../../lib/format";
+import type { Envelope, KpiAssignment } from "../../types/api";
 import { useAuth } from "../auth/AuthContext";
-import type { Envelope } from "../../types/api";
-import { AssignKpiPanel } from "./AssignKpiPanel";
-
-type Assignment = {
-  id: number;
-  deadline: string | null;
-  status: "OPEN" | "MET" | "MET_LATE" | "MISSED" | "CANCELLED";
-  target: {
-    id: number;
-    target_value: string;
-    description: string | null;
-    measure: { code: string; label: string; unit: string | null };
-    period: { code: string; label: string };
-  };
-  progress: { achieved_value: string; target_value: string; percentage: string }[];
-};
+import { FacultyTargets } from "./FacultyTargets";
+import { Outcome, Progress } from "./Progress";
 
 type Contribution = {
   research_record_id: number;
@@ -37,170 +19,167 @@ type Contribution = {
   contributed_value: number;
 };
 
-const STATUS: Record<Assignment["status"], { label: string; tone: "neutral" | "good" | "warn" | "crit" }> = {
-  OPEN: { label: "In progress", tone: "neutral" },
-  MET: { label: "Met", tone: "good" },
-  MET_LATE: { label: "Met (late)", tone: "warn" },
-  MISSED: { label: "Missed", tone: "crit" },
-  CANCELLED: { label: "Cancelled", tone: "neutral" },
-};
-
 export function KpiPage() {
-  const { user, can } = useAuth();
-  const [expanded, setExpanded] = useState<number | null>(null);
-
-  const assignments = useQuery({
-    queryKey: ["kpi", "assignments"],
-    queryFn: () => api.get<Envelope<Assignment[]>>("/kpi/assignments"),
-  });
-
-  const rows = assignments.data?.data ?? [];
+  const { can } = useAuth();
+  const { get, set } = useListParams();
+  const faculty = can.validate && get("view") === "faculty";
 
   return (
-    <div className="flex flex-col gap-5">
-      <div>
-        <h1 className="font-serif text-xl font-semibold tracking-tight">KPI</h1>
-        <p className="mt-0.5 text-[13px] text-[--color-ink-3]">
-          Targets assigned to {user?.staff?.full_name ?? "you"}. Credit follows the record's own
-          date, not when it was approved.
-        </p>
+    <Page
+      title={faculty ? "Targets in my faculty" : "My KPI targets"}
+      tabTitle="KPI"
+      lead={
+        faculty
+          ? "Choose one or more researchers, then set the same target for all of them."
+          : "Approved work counts by its own date, not by the day it was approved."
+      }
+    >
+      <div className="flex flex-col gap-6">
+        {can.validate && (
+          <div role="group" aria-label="Whose targets" className="flex gap-2">
+            {[
+              { label: "Mine", active: !faculty, view: null },
+              { label: "My faculty", active: faculty, view: "faculty" },
+            ].map((option) => (
+              <Button
+                key={option.label}
+                aria-pressed={option.active}
+                className={option.active ? "border-brand bg-brand-soft" : undefined}
+                onClick={() => set({ view: option.view, search: null })}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        {faculty ? <FacultyTargets /> : <MyTargets />}
       </div>
-
-      <Card>
-        <CardHeader title="My targets" />
-        {assignments.isLoading && <LoadingState rows={4} label="Loading targets" />}
-        {assignments.isError && (
-          <ErrorState error={assignments.error} onRetry={() => assignments.refetch()} />
-        )}
-        {assignments.data && rows.length === 0 && (
-          <EmptyState
-            title="No KPI targets assigned"
-            description="Your faculty's TDPP assigns these. Approved work in the period counts automatically."
-          />
-        )}
-
-        {rows.length > 0 && (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Target</Th>
-                <Th>Period</Th>
-                <Th>Progress</Th>
-                <Th>Deadline</Th>
-                <Th>Status</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((assignment) => {
-                const progress = assignment.progress?.[0];
-                const achieved = Number(progress?.achieved_value ?? 0);
-                const target = Number(assignment.target.target_value);
-                const percentage = Number(progress?.percentage ?? 0);
-                const status = STATUS[assignment.status];
-
-                return (
-                  <tr key={assignment.id}>
-                    <Td>
-                      <div className="font-medium">{assignment.target.measure.label}</div>
-                      {assignment.target.description && (
-                        <div className="text-[12px] text-[--color-ink-3]">
-                          {assignment.target.description}
-                        </div>
-                      )}
-                    </Td>
-                    <Td className="whitespace-nowrap">{assignment.target.period.code}</Td>
-                    <Td>
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 w-24 rounded-sm bg-[--color-surface-2]">
-                          <div
-                            className="h-full rounded-sm bg-[--color-accent]"
-                            style={{ width: `${Math.min(percentage, 100)}%` }}
-                          />
-                        </div>
-                        <span className="tabular font-mono text-[11px]">
-                          {achieved} / {target}
-                        </span>
-                      </div>
-                    </Td>
-                    <Td className="tabular whitespace-nowrap">{assignment.deadline ?? "—"}</Td>
-                    <Td>
-                      <Chip tone={status.tone}>{status.label}</Chip>
-                    </Td>
-                    <Td>
-                      {/*
-                        The difference between a progress number and an
-                        auditable one. ARAMS 1.0 showed a bare counter that
-                        reached 19 against a target of 1, with no way to see
-                        what it had counted.
-                      */}
-                      <button
-                        className="text-[12px] text-[--color-accent] hover:underline"
-                        onClick={() =>
-                          setExpanded(expanded === assignment.id ? null : assignment.id)
-                        }
-                      >
-                        {expanded === assignment.id ? "Hide" : "What counted?"}
-                      </button>
-                    </Td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-
-      {expanded !== null && <ContributionsCard assignmentId={expanded} />}
-
-      {/* Assigning is a TDPP responsibility, and only with a live appointment. */}
-      {can.validate && <AssignKpiPanel />}
-    </div>
+    </Page>
   );
 }
 
-function ContributionsCard({ assignmentId }: { assignmentId: number }) {
+function MyTargets() {
   const query = useQuery({
-    queryKey: ["kpi", "contributions", assignmentId],
-    queryFn: () =>
-      api.get<Envelope<{ contributions: Contribution[] }>>(
-        `/kpi/assignments/${assignmentId}/contributions`,
-      ),
+    queryKey: ["kpi", "assignments"],
+    queryFn: () => api.get<Envelope<KpiAssignment[]>>("/kpi/assignments"),
   });
 
-  const contributions = query.data?.data.contributions ?? [];
+  return (
+    <Loaded query={query} loading="Loading your targets">
+      {({ data }) => {
+        if (data.length === 0) {
+          return (
+            <Empty title="You have no KPI target">
+              Your faculty's TDPP sets them. Approved work dated inside the period will count by itself.
+            </Empty>
+          );
+        }
+
+        // What can still be met comes first, the nearest deadline at the top.
+        const order = [...data].sort(
+          (a, b) =>
+            Number(a.status !== "OPEN") - Number(b.status !== "OPEN") ||
+            (a.deadline ?? "9999").localeCompare(b.deadline ?? "9999"),
+        );
+        const open = data.filter((assignment) => assignment.status === "OPEN").length;
+
+        return (
+          <div>
+            <p className="border-b-2 border-brand pb-2 text-ink-2">
+              {open > 0 ? `${plural(open, "target")} still open` : "No target is still open"}
+            </p>
+            <Entries label="KPI targets">
+              {order.map((assignment) => (
+                <Target key={assignment.id} assignment={assignment} />
+              ))}
+            </Entries>
+          </div>
+        );
+      }}
+    </Loaded>
+  );
+}
+
+function Target({ assignment }: { assignment: KpiAssignment }) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const { target, deadline, status } = assignment;
+  const left = deadline ? daysUntil(deadline) : null;
+  const urgent = status === "OPEN" && left !== null && left <= 30;
 
   return (
-    <Card>
-      <CardHeader title="Records that counted toward this target" />
-      {query.isLoading && <LoadingState rows={3} />}
-      {query.isError && <ErrorState error={query.error} onRetry={() => query.refetch()} />}
-      {query.data && contributions.length === 0 && (
-        <EmptyState
-          title="Nothing has counted yet"
-          description="Only approved records dated inside the target's period contribute."
-        />
-      )}
-      {contributions.length > 0 && (
-        <Table>
-          <thead>
-            <tr>
-              <Th>Record</Th>
-              <Th>Counted on</Th>
-              <Th>Value</Th>
-            </tr>
-          </thead>
-          <tbody>
+    <Entry
+      margin={
+        deadline ? (
+          <span className={cn(urgent && "font-semibold text-alert")}>
+            <span className="sr-only">Due </span>
+            {formatDate(deadline)}
+            {status === "OPEN" && left !== null && (
+              <span className="block">{left < 0 ? "Overdue" : left === 0 ? "Due today" : `${plural(left, "day")} left`}</span>
+            )}
+          </span>
+        ) : (
+          "No deadline"
+        )
+      }
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <h2 className="font-serif text-xl font-semibold leading-snug">{target.measure.label}</h2>
+        <Outcome status={status} />
+      </div>
+      <p className="text-ink-2">
+        {target.period.label}
+        {target.description && `. ${target.description}`}
+      </p>
+      <Progress
+        achieved={Number(assignment.progress[0]?.achieved_value ?? 0)}
+        target={Number(target.target_value)}
+        unit={target.measure.unit}
+      />
+      <Button
+        variant="quiet"
+        size="sm"
+        className="-ml-3 mt-2"
+        aria-expanded={open}
+        aria-controls={panel}
+        onClick={() => setOpen((is) => !is)}
+      >
+        {open ? "Hide what counted" : "Show what counted"}
+      </Button>
+      <div id={panel}>{open && <Contributions assignmentId={assignment.id} />}</div>
+    </Entry>
+  );
+}
+
+/** A progress number nobody can check is only a claim. This is the evidence. */
+function Contributions({ assignmentId }: { assignmentId: number }) {
+  const query = useQuery({
+    queryKey: ["kpi", "contributions", assignmentId],
+    queryFn: () => api.get<Envelope<{ contributions: Contribution[] }>>(`/kpi/assignments/${assignmentId}/contributions`),
+  });
+
+  return (
+    <Loaded query={query} loading="Finding the records">
+      {({ data: { contributions } }) =>
+        contributions.length === 0 ? (
+          <p className="py-2 text-ink-2">
+            Nothing has counted yet. A record counts once it is approved and its date falls inside the period.
+          </p>
+        ) : (
+          <ul className="max-w-3xl">
             {contributions.map((contribution) => (
-              <tr key={contribution.research_record_id}>
-                <Td>{contribution.title ?? `Record #${contribution.research_record_id}`}</Td>
-                <Td className="tabular whitespace-nowrap">{contribution.counted_on ?? "—"}</Td>
-                <Td className="tabular">{contribution.contributed_value}</Td>
-              </tr>
+              <li key={contribution.research_record_id} className="flex justify-between gap-6 border-t border-rule py-2.5">
+                <span className="font-serif font-semibold">
+                  {contribution.title ?? `Record ${contribution.research_record_id}`}
+                </span>
+                {contribution.counted_on && (
+                  <span className="shrink-0 tabular-nums text-ink-3">{formatDate(contribution.counted_on)}</span>
+                )}
+              </li>
             ))}
-          </tbody>
-        </Table>
-      )}
-    </Card>
+          </ul>
+        )
+      }
+    </Loaded>
   );
 }
