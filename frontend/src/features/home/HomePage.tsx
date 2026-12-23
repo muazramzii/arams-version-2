@@ -108,7 +108,7 @@ export function HomePage() {
           action={
             mine.drafts.total > mine.drafts.items.length && (
               <Link to="/research?status=DRAFT" className={textLink}>
-                {mine.drafts.total > 1 ? `See all ${formatNumber(mine.drafts.total)}` : "Open drafts"}
+                See all {formatNumber(mine.drafts.total)}
               </Link>
             )
           }
