@@ -29,22 +29,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->throttleApi();
 
         /**
-         * Behind a reverse proxy every request arrives from the proxy's own
-         * address, so the per-IP login throttle would lock everyone out
-         * together. Forwarded headers are honoured only from the proxies named
-         * in TRUSTED_PROXIES (comma-separated addresses or CIDR ranges). Left
-         * empty, nothing is trusted and a client cannot forge its address.
-         */
-        $proxies = array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) env('TRUSTED_PROXIES', ''))
-        )));
-
-        if ($proxies !== []) {
-            $middleware->trustProxies(at: $proxies);
-        }
-
-        /**
          * Returning null stops Laravel trying to redirect an unauthenticated
          * API caller to a `login` route that does not exist in a headless
          * backend. Without this, a request missing `Accept: application/json`
