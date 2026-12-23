@@ -3,6 +3,7 @@
 namespace App\Services\Submission;
 
 use App\Enums\SubmissionStatus;
+use App\Models\Faculty;
 use App\Models\ResearchRecord;
 use App\Models\Submission;
 use App\Models\SubmissionReview;
@@ -67,6 +68,8 @@ class SubmissionService
         }
 
         if ($this->affiliations->validatorUserIdsFor($facultyId)->isEmpty()) {
+            $this->notifications->noValidator($facultyId, (string) Faculty::whereKey($facultyId)->value('code'));
+
             throw new RuntimeException(
                 'Your faculty currently has no TDPP appointed, so submissions cannot be '
                 . 'validated. The administrator has been notified.'

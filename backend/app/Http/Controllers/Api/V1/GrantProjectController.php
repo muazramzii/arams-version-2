@@ -37,7 +37,7 @@ class GrantProjectController extends Controller
                 ->where('grant_code', 'like', "%{$term}%")
                 ->orWhere('title', 'like', "%{$term}%")))
             ->orderBy('grant_code')
-            ->limit($request->integer('limit', 25))
+            ->limit($this->perPage($request))
             ->get()
             ->map(fn (GrantProject $project) => [
                 'id'            => $project->id,
